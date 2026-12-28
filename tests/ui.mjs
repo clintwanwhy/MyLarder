@@ -18,6 +18,9 @@ try {
   const click = (text) => page.getByText(text, { exact: true }).first().click();
   await page.locator(".notice").click();
   await page.screenshot({ path: ".tools/preview.png" });
+  await page.getByLabel("设置").click();
+  assert.equal(await page.getByText("滚动调节").count(), 0);
+  await page.keyboard.press("Escape");
   const soy = cards.filter({ hasText: "生抽" });
   assert.equal(await soy.count(), 0);
   await click("调味料");
@@ -42,12 +45,60 @@ try {
   await page.keyboard.press("Escape");
   await click("调味料");
   await page.mouse.move(456, 333);
+  const grid = page.locator(".grid");
+  const offset = () => grid.evaluate((el) => el.scrollLeft);
+  const wheel = async (dy) =>
+    grid.evaluate((el, deltaY) => {
+      el.dispatchEvent(new WheelEvent("wheel", { deltaY, cancelable: true }));
+    }, dy);
+  await wheel(100);
+  await page.waitForFunction(
+    () => document.querySelector(".grid").scrollLeft === 195,
+  );
+  await grid.evaluate((el) =>
+    el.dispatchEvent(new PointerEvent("pointerdown")),
+  );
+  await grid.evaluate((el) => (el.scrollLeft = 0));
+  await wheel(120);
+  await page.waitForFunction(
+    () => document.querySelector(".grid").scrollLeft > 5,
+  );
+  assert.ok((await offset()) < 120);
+  await wheel(120);
+  await page.waitForFunction(
+    () => document.querySelector(".grid").scrollLeft > 125,
+  );
+  await wheel(-80);
+  const turn = await offset();
+  await page.waitForTimeout(100);
+  assert.ok((await offset()) < turn);
+  await page.mouse.down();
+  const stopped = await offset();
+  await page.waitForTimeout(120);
+  assert.equal(await offset(), stopped);
+  await page.mouse.move(12, 110);
+  await page.mouse.up();
+  await page.keyboard.press("Escape");
+  await page.mouse.move(456, 333);
   await page.mouse.wheel(0, 2000);
-  await page.waitForTimeout(250);
+  await page.waitForFunction(() => {
+    const el = document.querySelector(".grid");
+    return (
+      !el.style.translate && el.scrollLeft === el.scrollWidth - el.clientWidth
+    );
+  });
   assert.ok((await cards.last().boundingBox()).x < 1152);
   await page.mouse.wheel(0, -2000);
-  await page.waitForTimeout(250);
+  await page.waitForFunction(() => {
+    const el = document.querySelector(".grid");
+    return !el.style.translate && el.scrollLeft === 0;
+  });
   assert.ok((await cards.first().boundingBox()).x > 0);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await wheel(120);
+  assert.equal(await offset(), 234);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await wheel(180);
   await click("未开封");
   assert.equal(await cards.count(), 4);
   await click("调味料");

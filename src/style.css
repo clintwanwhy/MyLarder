@@ -154,6 +154,7 @@ nav .filter[aria-pressed="true"] {
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
+  overscroll-behavior-x: contain;
 }
 article {
   min-height: 0;

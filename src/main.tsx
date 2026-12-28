@@ -1,4 +1,5 @@
-import React, { useEffect, useState, useRef } from "react";
+import { wheelMotion } from "./scroll";
+import React, { useLayoutEffect, useEffect, useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -712,7 +713,10 @@ function App() {
       (place === "全部" || b.location === place) &&
       b.name.includes(query?.trim() || ""),
   );
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (grid.current && !panel) return wheelMotion(grid.current);
+  }, [place, sealed, query, seasoning, visible.length, !!panel]);
+  useLayoutEffect(() => {
     grid.current?.scrollTo(0, 0);
   }, [place, sealed, query, seasoning]);
   useEffect(() => {
@@ -847,11 +851,6 @@ function App() {
       <div
         className="grid"
         ref={grid}
-        onWheel={(e) => {
-          if (Math.abs(e.deltaY) > Math.abs(e.deltaX))
-            e.currentTarget.scrollLeft +=
-              e.deltaY * (e.deltaMode === 1 ? 30 : 1);
-        }}
         onDragOver={(e) => {
           e.preventDefault();
           if (e.clientX < 70) e.currentTarget.scrollLeft -= 24;
