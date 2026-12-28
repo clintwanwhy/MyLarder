@@ -1,17 +1,13 @@
 #![windows_subsystem = "windows"]
-use std::{
-    fs,
-    io::Write,
-    path::{Path, PathBuf},
-    sync::Mutex,
-};
+use std::{fs, io::Write, path::Path, sync::Mutex};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     Manager,
 };
 use tauri_plugin_autostart::ManagerExt;
-struct Store(PathBuf, Mutex<()>);
+mod storage;
+use storage::{choose_directory, data_directory, move_database, Paths, Store};
 type ResultS<T> = Result<T, String>;
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
@@ -25,11 +21,7 @@ fn load(dir: &Path) -> ResultS<Option<String>> {
 }
 #[tauri::command]
 fn read(store: tauri::State<Store>) -> ResultS<Option<String>> {
-    let raw = load(&store.0)?;
-    if raw.is_none() && store.0.join("backups").is_dir() {
-        return Err("请从 backups 恢复 inventory.json".into());
-    }
-    Ok(raw)
+    store.0.lock().map_err(err)?.read()
 }
 fn atomic(path: &Path, content: &str) -> ResultS<()> {
     let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap()).map_err(err)?;
@@ -74,8 +66,8 @@ fn backup(dir: &Path, data: &str) -> ResultS<()> {
 }
 #[tauri::command]
 fn snapshot(store: tauri::State<Store>, data: String) -> ResultS<()> {
-    let _lock = store.1.lock().map_err(err)?;
-    backup(&store.0, &data)
+    let paths = store.0.lock().map_err(err)?;
+    backup(&paths.dir, &data)
 }
 fn save(dir: &Path, base: Option<String>, data: String) -> ResultS<bool> {
     let value: serde_json::Value = serde_json::from_str(&data).map_err(err)?;
@@ -96,13 +88,13 @@ fn save(dir: &Path, base: Option<String>, data: String) -> ResultS<bool> {
 }
 #[tauri::command]
 fn write(store: tauri::State<Store>, base: Option<String>, data: String) -> ResultS<bool> {
-    let _lock = store.1.lock().map_err(err)?;
-    save(&store.0, base, data)
+    let paths = store.0.lock().map_err(err)?;
+    save(&paths.dir, base, data)
 }
 #[tauri::command]
 fn folder(store: tauri::State<Store>) -> ResultS<()> {
     std::process::Command::new("explorer.exe")
-        .arg(&store.0)
+        .arg(&store.0.lock().map_err(err)?.dir)
         .spawn()
         .map_err(err)?;
     Ok(())
@@ -127,16 +119,19 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
         .plugin(tauri_plugin_autostart::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
-            read, write, snapshot, folder, startup
+            read,
+            write,
+            snapshot,
+            folder,
+            startup,
+            choose_directory,
+            data_directory,
+            move_database
         ])
         .setup(|app| {
             let dir = app.path().app_local_data_dir()?;
             fs::create_dir_all(&dir)?;
-            fs::write(
-                dir.join("AGENT_GUIDE.md"),
-                include_str!("../../AGENT_GUIDE.md"),
-            )?;
-            app.manage(Store(dir, Mutex::new(())));
+            app.manage(Store(Mutex::new(Paths::open(dir))));
             let open = MenuItem::with_id(app, "open", "打开 MyLarder", true, None::<&str>)?;
             let exit = MenuItem::with_id(app, "exit", "退出", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&open, &exit])?;

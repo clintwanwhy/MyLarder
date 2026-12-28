@@ -16,6 +16,8 @@ import {
   Item,
   names,
   places,
+  categories,
+  categoryOf,
   packages,
   types,
   units,
@@ -33,7 +35,7 @@ import {
   time,
   display,
 } from "./model";
-import { useStore, change, desktop, sync } from "./store";
+import { useStore, change, desktop, sync, relocate } from "./store";
 import "./style.css";
 type Edit = { item: Item; initial?: Item };
 const labels = ["低", "中", "高"];
@@ -51,6 +53,22 @@ function Art({ name }: { name: string }) {
           ((i % 4) * 100) / 3 + "% " + (Math.floor(i / 4) * 100) / 3 + "%",
       }}
     />
+  );
+}
+function SaltShaker() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      fill="none"
+    >
+      <path d="M6.5 8V6a5.5 3.8 0 0 1 11 0v2zM7 8 4.9 19a2 2 0 0 0 2 2.4h10.2a2 2 0 0 0 2-2.4L17 8M9.4 12l-.6 5.5m5.8-5.5.6 5.5" />
+      <path d="M10 5.4h.1m3.8 0h.1" />
+    </svg>
   );
 }
 function Open() {
@@ -354,6 +372,14 @@ function Panel({
         ))}
       </datalist>
       <div className="row">
+        分类
+        <Options
+          choices={categories}
+          value={categoryOf(b)}
+          onPick={(category) => patch({ category })}
+        />
+      </div>
+      <div className="row">
         储存
         <Options
           choices={places}
@@ -551,7 +577,49 @@ function Panel({
     </>
   );
 }
-function Preferences() {
+function Preferences({
+  moving,
+  setMoving,
+}: {
+  moving: boolean;
+  setMoving: (v: boolean) => void;
+}) {
+  const [dir, setDir] = useState(""),
+    [target, choose] = useState("");
+  useEffect(() => {
+    if (desktop)
+      invoke<string>("data_directory")
+        .then(setDir)
+        .catch((e) => warn(String(e)));
+  }, []);
+  async function pickDirectory() {
+    warn("");
+    try {
+      const next = await invoke<string | null>("choose_directory");
+      if (next === dir) warn("已在使用这个目录");
+      else if (next) choose(next);
+    } catch (e) {
+      warn(String(e));
+    }
+  }
+  async function migrate() {
+    setMoving(true);
+    warn("");
+    try {
+      const cleaned = await relocate(target);
+      setDir(target);
+      warn(
+        cleaned
+          ? "迁移完成。请让外部智能体改用新目录。"
+          : "已切换到新目录。旧目录仍有文件，请核对后再处理。",
+      );
+    } catch (e) {
+      warn("迁移未完成 · " + String(e));
+    } finally {
+      choose("");
+      setMoving(false);
+    }
+  }
   const [auto, set] = useState(false),
     [msg, warn] = useState("");
   function startup(enabled?: boolean) {
@@ -581,20 +649,49 @@ function Preferences() {
         打开数据目录
         <FolderOpen />
       </button>
+      {desktop && (
+        <section className="directory">
+          <div className="path">{dir}</div>
+          {target ? (
+            <>
+              <h3>迁移到</h3>
+              <div className="path">{target}</div>
+              <p>
+                将移动库存、智能体说明和全部备份。请先暂停外部智能体写入，迁移后更新其访问路径。
+              </p>
+              <div className="actions">
+                <button disabled={moving} onClick={() => choose("")}>
+                  取消
+                </button>
+                <button className="primary" disabled={moving} onClick={migrate}>
+                  {moving ? "正在迁移…" : "确认迁移"}
+                </button>
+              </div>
+            </>
+          ) : (
+            <button className="change-dir" onClick={pickDirectory}>
+              更改目录
+              <ChevronRight />
+            </button>
+          )}
+        </section>
+      )}
+      {msg && <p role="status">{msg}</p>}
       <p>
         {desktop
           ? "库存文件 inventory.json 与智能体说明在同一目录。关闭窗口后仍在托盘运行，右键托盘图标可退出。"
           : "浏览器预览仅使用本地缓存。"}
       </p>
-      {msg}
     </>
   );
 }
 function App() {
   const { items, error, ready, conflict } = useStore();
   const [place, filter] = useState("全部"),
+    [seasoning, setSeasoning] = useState(false),
     [sealed, toggle] = useState(false),
     [query, search] = useState<string | null>(null);
+  const [moving, setMoving] = useState(false);
   const [panel, open] = useState<Edit | "settings" | null>(null);
   const [undo, restore] = useState<{
     old: Item[];
@@ -605,7 +702,11 @@ function App() {
     [alert, notify] = useState("");
   const grid = useRef<HTMLDivElement>(null),
     drag = useRef("");
-  const all = cards(items, sealed);
+  const category = seasoning ? "调味料" : "食材";
+  const all = cards(
+    items.filter((b) => categoryOf(b) === category),
+    sealed,
+  );
   const visible = all.filter(
     ({ main: [b] }) =>
       (place === "全部" || b.location === place) &&
@@ -613,10 +714,11 @@ function App() {
   );
   useEffect(() => {
     grid.current?.scrollTo(0, 0);
-  }, [place, sealed, query]);
+  }, [place, sealed, query, seasoning]);
   useEffect(() => {
     const id = setInterval(() => tick(Date.now()), 15000);
     const keydown = (e: KeyboardEvent) => {
+      if (moving) return;
       if (e.key === "Escape") {
         if (panel) open(null);
         else search(null);
@@ -631,7 +733,7 @@ function App() {
       clearInterval(id);
       window.removeEventListener("keydown", keydown);
     };
-  }, [panel]);
+  }, [panel, moving]);
   useEffect(() => {
     const overdue = items.filter(
       (b) =>
@@ -709,7 +811,7 @@ function App() {
         <button
           aria-label="添加食品"
           className="add"
-          onClick={() => open({ item: fresh() })}
+          onClick={() => open({ item: { ...fresh(), category } })}
         >
           <Plus />
         </button>
@@ -720,6 +822,14 @@ function App() {
             {p}
           </button>
         ))}
+        <button
+          className="filter"
+          aria-pressed={seasoning}
+          onClick={() => setSeasoning(!seasoning)}
+        >
+          <SaltShaker />
+          调味料
+        </button>
         <button
           className="filter"
           aria-pressed={sealed}
@@ -779,7 +889,7 @@ function App() {
         <div
           className="veil"
           onMouseDown={(e) => {
-            if (e.target === e.currentTarget) {
+            if (!moving && e.target === e.currentTarget) {
               if (panel !== "settings" && panel.initial)
                 document.getElementById("submit")?.click();
               else open(null);
@@ -789,10 +899,14 @@ function App() {
           <aside>
             {panel === "settings" ? (
               <>
-                <button className="close" onClick={() => open(null)}>
+                <button
+                  disabled={moving}
+                  className="close"
+                  onClick={() => open(null)}
+                >
                   <X />
                 </button>
-                <Preferences />
+                <Preferences moving={moving} setMoving={setMoving} />
               </>
             ) : (
               <Panel
@@ -802,7 +916,20 @@ function App() {
                 select={select}
                 close={() => open(null)}
                 save={(b) => {
-                  apply([b]);
+                  const old = panel.initial;
+                  // Move both opened and sealed batches together when reclassifying a card.
+                  const others =
+                    old && categoryOf(old) !== categoryOf(b)
+                      ? items
+                          .filter(
+                            (i) =>
+                              i.id !== old.id &&
+                              i.remaining &&
+                              key(i) === key(old),
+                          )
+                          .map((i) => ({ ...i, category: categoryOf(b) }))
+                      : [];
+                  apply([b, ...others]);
                   open(null);
                 }}
               />

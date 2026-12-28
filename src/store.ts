@@ -80,6 +80,19 @@ export function change(items: Item[]) {
   update({ items: valid.items });
   void sync();
 }
+export async function relocate(target: string) {
+  while (busy) await new Promise((resolve) => setTimeout(resolve, 40));
+  if (dirty) await sync();
+  if (busy || dirty || !base || view.error || view.conflict)
+    throw Error("请先完成库存同步，再重试迁移");
+  busy = true;
+  try {
+    return await invoke<boolean>("move_database", { target, expected: base });
+  } finally {
+    busy = false;
+    void sync();
+  }
+}
 export async function sync(prefer?: "local" | "disk") {
   if (busy || (view.conflict && !prefer)) return;
   busy = true;

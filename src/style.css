@@ -120,6 +120,12 @@ nav button[aria-pressed="true"]:not(.filter):after {
 nav .filter {
   transition: none;
   margin-left: auto;
+  white-space: nowrap;
+}
+nav .filter + .filter {
+  margin-left: calc(0.85em - 3.8vw);
+}
+nav .filter {
   border: 1.4px solid;
   border-radius: 2em;
   height: 1.6em;
@@ -462,6 +468,39 @@ small {
 .used {
   margin-top: 6px;
   font-size: 15px;
+}
+.directory .path {
+  font-size: 15px;
+  line-height: 1.55;
+  user-select: text;
+  overflow-wrap: anywhere;
+  color: #536354;
+  background: #f4f4ec;
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+.directory .change-dir {
+  margin: 16px 0;
+  gap: 4px;
+  color: var(--forest);
+}
+.directory .change-dir svg {
+  width: 18px;
+}
+.directory .actions {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  margin: 18px 0;
+}
+.directory .actions .primary {
+  flex: 1;
+  margin: 0;
+}
+aside [role="status"] {
+  color: var(--forest);
+  font-size: 16px;
+  overflow-wrap: anywhere;
 }
 .close {
   float: right;

@@ -1,4 +1,13 @@
 import { z } from "zod";
+export const categories = ["食材", "调味料"] as const;
+const legacySeasonings = new Set(
+  "盐 食盐 海盐 精盐 白糖 白砂糖 糖 红糖 冰糖 鸡精 鸡粉 味精 酱油 生抽 老抽 蒸鱼豉油 蚝油 鱼露 料酒 醋 米醋 香醋 陈醋 白醋 黑醋 香油 芝麻油 花椒油 辣椒油 黑胡椒 白胡椒 胡椒粉 黑胡椒粉 白胡椒粉 辣椒粉 孜然粉 五香粉 花椒 八角 桂皮 香叶 甜面酱 豆瓣酱 辣椒酱 番茄酱 沙拉酱 芥末 芝麻酱".split(
+    " ",
+  ),
+);
+export function categoryOf(b: Item) {
+  return b.category ?? (legacySeasonings.has(b.name) ? "调味料" : "食材");
+}
 export const places = ["常温", "冷藏", "冷冻"] as const;
 export const packages = ["无包装", "未开封", "已开封"] as const;
 export const types = ["普通", "短保", "无明确日期"] as const;
@@ -23,6 +32,7 @@ const batch = z
   .object({
     id: z.string().trim().min(1),
     name: z.string().trim().min(1).max(60),
+    category: z.enum(categories).optional(),
     location: z.enum(places),
     pack: z.enum(packages),
     mode: z.enum(["余量", "数量"]),
@@ -162,7 +172,7 @@ export function due(b: Item) {
   );
 }
 export const key = (b: Item) =>
-  JSON.stringify([b.name, b.location, b.pack, b.mode]);
+  JSON.stringify([categoryOf(b), b.name, b.location, b.pack, b.mode]);
 export function groups(items: Item[]) {
   const map = new Map<string, Item[]>();
   for (const b of items)
@@ -177,7 +187,7 @@ export function groups(items: Item[]) {
 }
 // The display order follows the first live batch, regardless of which pack came first.
 export const cardKey = (b: Item) =>
-  JSON.stringify([b.name, b.location, b.mode]);
+  JSON.stringify([categoryOf(b), b.name, b.location, b.mode]);
 export function cards(items: Item[], sealedOnly = false) {
   const map = new Map<string, { active: Item[]; sealed: Item[] }>();
   for (const g of groups(items)) {
@@ -237,6 +247,7 @@ export function demo(): Stock {
   const items = [...names, "冷冻牛肉", "冷冻吐司", "牛奶", "生抽"].map(
     (name, i) => {
       const b = fresh(name);
+      b.category = categoryOf(b);
       if ([0, 1, 5, 6, 9, 10, 14].includes(i)) b.location = "冷藏";
       if ([16, 17].includes(i)) b.location = "冷冻";
       if ([1, 3].includes(i)) {

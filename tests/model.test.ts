@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   fresh,
+  categoryOf,
   groups,
   cards,
   demo,
@@ -34,6 +35,15 @@ test("22 batches, 20 cards; first expiry first", () => {
   );
   assert.equal(g.filter((b) => b[0].name === "生抽").length, 2);
   assert.equal(g.filter((b) => b[0].pack === "未开封").length, 5);
+});
+test("legacy categories, overrides and separate inventory", () => {
+  const soy = fresh("生抽");
+  assert.equal(categoryOf(soy), "调味料");
+  assert.equal(categoryOf(fresh("食盐")), "调味料");
+  assert.equal(categoryOf(fresh("大蒜")), "食材");
+  const manual = { ...fresh("生抽"), category: "食材" as const };
+  assert.equal(categoryOf(manual), "食材");
+  assert.equal(cards([soy, manual]).length, 2);
 });
 test("short shelf window, 12h minimum and rounded 15%", () => {
   for (const [hours, expected] of [
