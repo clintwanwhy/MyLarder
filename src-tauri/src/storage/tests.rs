@@ -79,3 +79,13 @@ fn missing_destination_never_reseeds() {
     assert!(!target.join(DATA).exists());
     assert!(!p.home.join(DATA).exists());
 }
+#[test]
+fn upgrades_bundled_guide_only() {
+    let (_root, p, _) = setup();
+    fs::write(p.home.join(GUIDE), include_bytes!("guide-v1.md")).unwrap();
+    p.read().unwrap();
+    assert_eq!(
+        fs::read_to_string(p.home.join(GUIDE)).unwrap(),
+        include_str!("../../../AGENT_GUIDE.md")
+    );
+}

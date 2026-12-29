@@ -4,7 +4,10 @@ use std::{
     io::{Read, Write},
     os::windows::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
 };
 use windows::Win32::{
     Foundation::{ERROR_CANCELLED, HWND},
@@ -22,6 +25,7 @@ pub struct Store(pub Mutex<Paths>);
 pub struct Paths {
     home: PathBuf,
     pub dir: PathBuf,
+    guide_checked: AtomicBool,
 }
 
 impl Paths {
@@ -35,7 +39,11 @@ impl Paths {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => home.clone(),
             Err(_) => PathBuf::new(),
         };
-        Self { home, dir }
+        Self {
+            home,
+            dir,
+            guide_checked: AtomicBool::new(false),
+        }
     }
     pub fn read(&self) -> ResultS<Option<String>> {
         if !self.dir.is_absolute() {
@@ -55,6 +63,20 @@ impl Paths {
         let guide = self.dir.join(GUIDE);
         if !guide.try_exists().map_err(err)? {
             create(&guide, include_bytes!("../../AGENT_GUIDE.md"))?;
+        }
+        if !self.guide_checked.load(Ordering::Relaxed) {
+            let previous = [
+                include_str!("storage/guide-v1.md"),
+                include_str!("storage/guide-v2.md"),
+                include_str!("storage/guide-v3.md"),
+            ];
+            if let Ok(text) = fs::read_to_string(&guide) {
+                // Leave customized guides untouched, including older versions with user edits.
+                if previous.iter().any(|old| text.lines().eq(old.lines())) {
+                    atomic(&guide, include_str!("../../AGENT_GUIDE.md"))?;
+                }
+                self.guide_checked.store(true, Ordering::Relaxed);
+            }
         }
         Ok(raw)
     }

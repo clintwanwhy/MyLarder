@@ -9,6 +9,8 @@ import {
   X,
   Funnel,
   Minus,
+  Copy,
+  Check,
   FolderOpen,
   ChevronRight,
   PackageOpen,
@@ -26,8 +28,16 @@ import {
   cardKey as key,
   cards,
   count,
+  adjustPacks,
+  portions,
+  openOne,
+  unopened,
+  worst,
+  splitRows,
   stats,
   deadline,
+  nextCheck,
+  resetCheck,
   due,
   state,
   stamp,
@@ -89,30 +99,28 @@ function Open() {
     </svg>
   );
 }
-function SealedBar({
-  batch,
-  edit,
-  extra = false,
-}: {
-  batch: Item;
-  edit: (b: Item) => void;
-  extra?: boolean;
-}) {
-  const status = state(batch);
-  const label =
-    batch.name +
-    " · 未开封 · " +
-    (status === "soon" ? "临期 · " : status === "expired" ? "已过期 · " : "") +
-    due(batch);
+function Dots({ units }: { units: ReturnType<typeof portions> }) {
+  const mixed = new Set(units.map((u) => state(u))).size > 1;
   return (
-    <button
-      className={["sealed-bar", status, extra ? "reserve" : ""].join(" ")}
-      aria-label={label}
-      title={label}
-      onClick={() => edit(batch)}
-    />
+    <div className="dots" aria-hidden="true">
+      {splitRows(units).map((row, i) => (
+        <div className="dot-row" key={i}>
+          {row.map((u, j) => (
+            <i
+              key={j}
+              className={[
+                "dot",
+                u.opened_at ? "ring" : "",
+                mixed ? state(u) : "",
+              ].join(" ")}
+            />
+          ))}
+        </div>
+      ))}
+    </div>
   );
 }
+type Apply = (updates: Item[], before?: Item[]) => void;
 function Card({
   g,
   reserve,
@@ -122,92 +130,153 @@ function Card({
   drag,
 }: {
   g: Item[];
-  reserve?: Item;
+  reserve?: Item[];
   filtered: boolean;
   edit: (b: Item) => void;
-  apply: (a: Item[], before?: Item) => void;
+  apply: Apply;
   drag: React.HTMLAttributes<HTMLElement>;
 }) {
-  const b = g[0],
-    { n, max, level } = stats(g),
-    sealed = b.pack === "未开封",
-    numeric = b.mode === "数量";
-  const before = useRef<Item | undefined>(undefined);
-  const set = (v: number) => {
-    if (Number.isInteger(v) && v >= 0 && v <= max && v !== n)
-      apply(count(g, v));
-  };
+  const packed = g[0].mode === "独立包装";
+  const visible = packed ? portions(g, filtered) : g;
+  const inspection = visible.find((u) => state(u) === "inspect");
+  const b = packed ? (g.find((i) => unopened(i) > 0) ?? g[0]) : g[0];
   return (
-    <article
-      className={sealed && !filtered ? "" : state(b)}
-      draggable
-      {...drag}
-    >
+    <article className={worst(visible)} draggable {...drag}>
       <button
         className="face"
-        onClick={() => edit(b)}
-        title={b.name + " · " + b.location + " · " + b.pack + " · " + due(b)}
+        onClick={() => edit(g.find((i) => i.id === inspection?.id) ?? b)}
+        title={
+          b.name +
+          " · " +
+          b.location +
+          " · " +
+          b.pack +
+          " · " +
+          due(
+            packed
+              ? visible.reduce((first, u) =>
+                  deadline(u).end < deadline(first).end ? u : first,
+                )
+              : b,
+          )
+        }
       >
-        {b.pack === "已开封" && <Open />}
+        {visible.some((u) => u.opened_at) && <Open />}
         <Art name={b.name} />
         <strong>{b.name}</strong>
       </button>
-      <div className={"gauge " + (numeric ? "numeric" : "")}>
-        <div className="bars">
-          {sealed ? (
-            <SealedBar batch={b} edit={edit} />
-          ) : (
-            labels.map((l, i) => (
+      <Gauge g={g} filtered={filtered} edit={edit} apply={apply} />
+      {reserve && <Gauge g={reserve} extra edit={edit} apply={apply} />}
+    </article>
+  );
+}
+function Gauge({
+  g,
+  extra = false,
+  filtered = false,
+  edit,
+  apply,
+}: {
+  g: Item[];
+  extra?: boolean;
+  filtered?: boolean;
+  edit: (b: Item) => void;
+  apply: Apply;
+}) {
+  const b = g[0],
+    packed = b.mode === "独立包装",
+    numeric = b.mode === "数量",
+    sealed = b.pack === "未开封";
+  const values = stats(g);
+  const units = packed ? portions(g, filtered) : [];
+  const n = packed ? units.length : values.n;
+  const max = packed ? 20 - values.n + n : values.max;
+  const small = numeric && max <= 3;
+  const hover = packed || (numeric && !small);
+  const level = small ? n : values.level;
+  const before = useRef<Item[] | undefined>(undefined);
+  const set = (v: number) => {
+    if (!Number.isInteger(v) || v < 0 || v > max || v === n) return;
+    apply(packed ? adjustPacks(g, v - n, filtered) : count(g, v));
+  };
+  return (
+    <div
+      className={[
+        "gauge",
+        extra ? "reserve" : "",
+        hover ? "numeric" : "",
+        packed ? "individual" : "",
+        extra ? worst(g) : "",
+      ].join(" ")}
+    >
+      <div className="bars">
+        {packed ? (
+          <Dots units={units} />
+        ) : sealed && !numeric ? (
+          <button
+            className="sealed-bar"
+            title={b.name + " · 未开封 · " + due(b)}
+            onClick={() => edit(b)}
+          />
+        ) : (
+          Array.from({ length: small ? max : 3 }, (_, i) => {
+            const l = numeric ? String(i + 1) : labels[i];
+            return (
               <button
-                key={l}
+                key={i}
                 aria-label={b.name + " " + l}
-                title={numeric ? undefined : i === 0 ? "低 · 双击用完" : l}
+                title={hover ? undefined : i === 0 ? l + " · 双击用完" : l}
                 className={i < level ? "full" : ""}
+                tabIndex={hover ? -1 : 0}
                 onClick={(e) => {
-                  if (numeric || e.detail > 1) return;
-                  before.current = b;
-                  apply([{ ...b, remaining: i + 1 }]);
+                  if (hover || e.detail > 1) return;
+                  before.current = g;
+                  if (small) set(i + 1);
+                  else apply([{ ...b, remaining: i + 1 }]);
                 }}
                 onDoubleClick={() => {
-                  if (!numeric && i === 0)
-                    apply([{ ...b, remaining: 0 }], before.current);
+                  if (hover || i !== 0) return;
+                  const old = before.current ?? g;
+                  apply(
+                    small ? count(old, 0) : [{ ...b, remaining: 0 }],
+                    small ? old : [old[0]],
+                  );
                 }}
               />
-            ))
-          )}
-        </div>
-        {numeric && (
-          <div className="counter">
-            <button aria-label="减少" onClick={() => set(n - 1)}>
-              <Minus />
-            </button>
-            <input
-              aria-label="剩余数量"
-              key={n}
-              defaultValue={n}
-              inputMode="numeric"
-              onFocus={(e) => e.target.select()}
-              onBlur={(e) => {
-                const v = e.target.value.trim();
-                e.target.value = String(n);
-                if (v) set(Number(v));
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") e.currentTarget.blur();
-              }}
-            />
-            <button
-              aria-label="增加"
-              disabled={n === max}
-              onClick={() => set(n + 1)}
-            >
-              <Plus />
-            </button>
-          </div>
+            );
+          })
         )}
       </div>
-      {reserve && <SealedBar batch={reserve} edit={edit} extra />}
-    </article>
+      {hover && (
+        <div className="counter">
+          <button aria-label="减少" onClick={() => set(n - 1)}>
+            <Minus />
+          </button>
+          <input
+            aria-label="剩余数量"
+            key={n}
+            defaultValue={n}
+            inputMode="numeric"
+            onFocus={(e) => e.target.select()}
+            onBlur={(e) => {
+              const v = e.target.value.trim();
+              e.target.value = String(n);
+              if (v) set(Number(v));
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") e.currentTarget.blur();
+            }}
+          />
+          <button
+            aria-label="增加"
+            disabled={n === max}
+            onClick={() => set(n + 1)}
+          >
+            <Plus />
+          </button>
+        </div>
+      )}
+    </div>
   );
 }
 function Options({
@@ -253,8 +322,20 @@ function Panel({
     set({ ...b, ...p });
     warn("");
   };
+  const packed = b.mode === "独立包装";
+  const opened = b.openings ?? [];
+  const others = items.filter((i) => i.id !== b.id && key(i) === key(b));
+  const capacity = 20 - others.reduce((n, i) => n + i.remaining, 0);
+  const originalCount = useRef<Item | null>(null);
+  const changeRemaining = (n: number) => {
+    if (!Number.isInteger(n) || n < 0 || n > capacity) return;
+    const base = originalCount.current ?? b;
+    patch(
+      n === base.remaining ? base : adjustPacks([base], n - base.remaining)[0],
+    );
+  };
   const valid = schema.safeParse({ schema_version: 1, items: [b] });
-  const short = b.type === "短保",
+  const hourly = b.unit === "小时",
     numeric = b.mode === "数量";
   const siblings = edit.initial
     ? groups(items).find((g) => g.some((i) => i.id === b.id)) || []
@@ -265,22 +346,48 @@ function Panel({
       JSON.stringify(edit.initial);
   function commit(next = b) {
     if (stale) return;
-    const v = schema.safeParse({ schema_version: 1, items: [next] });
+    const v = schema.safeParse({
+      schema_version: 1,
+      items: [next, ...items.filter((i) => i.id !== next.id)],
+    });
     if (!v.success) {
       warn(!b.name.trim() ? "请输入食品名称" : v.error.issues[0].message);
       return;
+    }
+    if (!edit.initial && !next.remaining) {
+      warn("请至少添加一份");
+      return;
+    }
+    if (edit.initial && categoryOf(edit.initial) !== categoryOf(next)) {
+      const original = edit.initial;
+      const check = schema.safeParse({
+        schema_version: 1,
+        items: v.data.items.map((i) =>
+          key(i) === key(original) ? { ...i, category: categoryOf(next) } : i,
+        ),
+      });
+      if (!check.success) {
+        warn(check.error.issues[0].message);
+        return;
+      }
     }
     save(v.data.items[0]);
   }
   function date(field: "produced" | "expires" | "opened_at", clock: boolean) {
     const v = b[field];
+    const showTime = clock || !!(v && v.length > 10);
+    const value = v
+      ? field === "expires" && v.length === 10 && clock
+        ? time(v, true) - 1
+        : time(v)
+      : 0;
     return (
       <span className="date">
-        {v ? display(time(v), clock) : "选择日期"}
+        {v ? display(value, showTime) : "选择日期"}
         <input
           aria-label={field}
-          type={clock ? "datetime-local" : "date"}
-          value={v ? stamp(time(v), clock) : ""}
+          type={showTime ? "datetime-local" : "date"}
+          value={v ? stamp(value, showTime) : ""}
           onClick={(e) => {
             if (e.isTrusted) e.currentTarget.showPicker?.();
           }}
@@ -300,31 +407,44 @@ function Panel({
       </span>
     );
   }
-  function duration(open = false) {
-    const field = open ? "open_duration" : "duration",
-      unit = open ? "open_unit" : "unit";
+  function unitSelector(open: boolean, check = false) {
+    const unit = check ? "check_unit" : open ? "open_unit" : "unit";
+    return (
+      <select
+        aria-label={check ? "检查周期单位" : open ? "开封后单位" : "保质期单位"}
+        value={b[unit] || "天"}
+        onChange={(e) => patch({ [unit]: e.target.value })}
+      >
+        {(open && packed ? units.slice(0, 2) : units).map((u) => (
+          <option key={u}>{u}</option>
+        ))}
+      </select>
+    );
+  }
+  function duration(open = false, check = false) {
+    const field = check
+        ? "check_interval"
+        : open
+          ? "open_duration"
+          : "duration",
+      unit = check ? "check_unit" : open ? "open_unit" : "unit";
     return (
       <span>
         <input
           type="number"
           min={1}
           placeholder="选填"
+          aria-label={check ? "检查间隔" : undefined}
           value={b[field] ?? ""}
           onChange={(e) =>
             patch({
               [field]: Number(e.target.value) || undefined,
+              ...(check && !e.target.value ? { checked_at: undefined } : {}),
               [unit]: b[unit] || "天",
             })
           }
         />
-        <select
-          value={b[unit] || "天"}
-          onChange={(e) => patch({ [unit]: e.target.value })}
-        >
-          {units.map((u) => (
-            <option key={u}>{u}</option>
-          ))}
-        </select>
+        {unitSelector(open, check)}
       </span>
     );
   }
@@ -353,12 +473,20 @@ function Panel({
                 name,
                 location: prev.location,
                 mode: prev.mode,
-                remaining: prev.total,
+                remaining: prev.mode === "独立包装" ? 1 : prev.total,
+                openings: prev.mode === "独立包装" ? [] : undefined,
                 total: prev.total,
                 type: prev.type,
                 duration: prev.duration,
                 unit: prev.unit,
-                pack: prev.pack === "无包装" ? "无包装" : "未开封",
+                check_interval: prev.check_interval,
+                check_unit: prev.check_unit,
+                pack:
+                  prev.mode === "独立包装"
+                    ? "独立包装"
+                    : prev.pack === "无包装"
+                      ? "无包装"
+                      : "未开封",
                 opened_at: undefined,
                 open_duration: prev.open_duration,
                 open_unit: prev.open_unit,
@@ -391,19 +519,147 @@ function Panel({
       <div className="row">
         库存
         <Options
-          choices={["余量", "数量"]}
+          choices={["余量", "数量", "独立包装"]}
           value={b.mode}
           onPick={(mode) => {
-            if (mode !== b.mode)
+            if (mode === b.mode) return;
+            if (mode === "独立包装") {
+              if (numeric && b.remaining > 20) {
+                warn("独立包装最多 20 份");
+                return;
+              }
+              const n = numeric ? b.remaining : 1;
               patch({
                 mode,
-                total: numeric ? 3 : 1,
-                remaining: numeric ? 3 : 1,
+                total: 20,
+                remaining: n,
+                pack: "独立包装",
+                opened_at: undefined,
+                openings: b.opened_at && n ? [b.opened_at] : [],
+                ...(["年", "月"].includes(b.open_unit ?? "")
+                  ? { open_duration: undefined, open_unit: "小时" as const }
+                  : { open_unit: b.open_unit ?? "小时" }),
               });
+            } else {
+              if (packed && opened.length) {
+                warn("请先移除开封记录，再更换计量方式");
+                return;
+              }
+              const n =
+                mode === "余量" ? 3 : packed ? Math.max(1, b.remaining) : 1;
+              patch({
+                mode,
+                total: n,
+                remaining: n,
+                openings: undefined,
+                pack: packed ? "未开封" : b.pack,
+              });
+            }
           }}
         />
       </div>
-      {numeric ? (
+      {packed ? (
+        <>
+          <label>
+            剩余
+            <span>
+              <button
+                disabled={!b.remaining}
+                onClick={() => changeRemaining(b.remaining - 1)}
+              >
+                −
+              </button>
+              <input
+                aria-label="独立包装剩余"
+                onFocus={(e) => {
+                  originalCount.current = b;
+                  e.target.select();
+                }}
+                onBlur={() => {
+                  originalCount.current = null;
+                }}
+                type="number"
+                min={0}
+                max={Math.max(capacity, 0)}
+                value={b.remaining || ""}
+                onChange={(e) => {
+                  if (e.target.value === "") {
+                    patch({ remaining: 0, openings: [] });
+                    return;
+                  }
+                  const n = +e.target.value;
+                  if (n > capacity) {
+                    warn("同一食品最多 20 份");
+                    return;
+                  }
+                  changeRemaining(n);
+                }}
+              />
+              <button
+                disabled={b.remaining >= capacity}
+                onClick={() => changeRemaining(b.remaining + 1)}
+              >
+                ＋
+              </button>
+            </span>
+          </label>
+          <div className="pack-summary">
+            <span>
+              <i className="dot" />
+              未开封 {unopened(b)}
+            </span>
+            <span>
+              <i className="dot ring" />
+              已开封 {opened.length}
+            </span>
+          </div>
+          <button
+            className="open-one"
+            disabled={!unopened(b)}
+            onClick={() => patch(openOne(b))}
+          >
+            开封一份
+          </button>
+          <label>开封后期限{duration(true)}</label>
+          {opened.map((t, i) => {
+            const part = { ...b, opened_at: t };
+            return (
+              <details key={i} className="opening">
+                <summary>
+                  第 {i + 1} 份 · {display(time(t), true)} 开封
+                  <small>
+                    {Number.isFinite(deadline(part).end)
+                      ? due(part) + " 到期"
+                      : "无明确日期"}
+                  </small>
+                </summary>
+                <label>
+                  开封时间
+                  <input
+                    type="datetime-local"
+                    value={stamp(time(t))}
+                    onChange={(e) => {
+                      if (e.target.value)
+                        patch({
+                          openings: opened.map((v, j) =>
+                            i === j ? e.target.value : v,
+                          ),
+                        });
+                    }}
+                  />
+                </label>
+                <button
+                  onClick={() =>
+                    patch({ openings: opened.filter((_, j) => j !== i) })
+                  }
+                >
+                  恢复未开封
+                </button>
+              </details>
+            );
+          })}
+        </>
+      ) : numeric ? (
         <>
           <label>
             总数
@@ -470,6 +726,9 @@ function Panel({
               type,
               ...(type !== b.type
                 ? {
+                    check_interval: undefined,
+                    check_unit: undefined,
+                    checked_at: undefined,
                     produced: undefined,
                     expires: undefined,
                     duration: undefined,
@@ -480,32 +739,64 @@ function Panel({
           }
         />
       </div>
-      {b.type !== "无明确日期" && (
+      {b.type === "无明确日期" ? (
+        <>
+          <label>检查周期{duration(false, true)}</label>
+          {Number.isFinite(nextCheck(b)) && (
+            <div className="check-row">
+              <div>
+                {b.checked_at && (
+                  <small>上次检查　{display(time(b.checked_at), true)}</small>
+                )}
+                <small>
+                  {nextCheck(b) <= Date.now() ? "待检查" : "下次检查"}
+                  {"　"}
+                  {display(nextCheck(b), true)}
+                </small>
+              </div>
+              {edit.initial && (
+                <button
+                  disabled={!!stale}
+                  onClick={() => commit({ ...b, checked_at: stamp() })}
+                >
+                  已检查
+                </button>
+              )}
+            </div>
+          )}
+        </>
+      ) : (
         <>
           {!(b.duration && b.expires && !b.produced) && (
-            <label>生产时间{date("produced", short)}</label>
+            <label>生产时间{date("produced", hourly)}</label>
           )}
-          {!(b.produced && b.expires) && <label>保质时长{duration()}</label>}
+          {b.produced && b.expires ? (
+            <label>计算单位{unitSelector(false)}</label>
+          ) : (
+            <label>保质时长{duration()}</label>
+          )}
           {!(b.produced && b.duration) && (
-            <label>到期时间{date("expires", short)}</label>
+            <label>到期时间{date("expires", hourly)}</label>
           )}
-          {short && <small>只知道日期时，可填写当天 23:59</small>}
         </>
       )}
-      <div className="row">
-        包装
-        <Options
-          choices={packages}
-          value={b.pack}
-          onPick={(pack) =>
-            patch({
-              pack,
-              opened_at: pack === "已开封" ? b.opened_at || stamp() : undefined,
-              remaining: pack === "未开封" && !numeric ? 3 : b.remaining,
-            })
-          }
-        />
-      </div>
+      {!packed && (
+        <div className="row">
+          包装
+          <Options
+            choices={packages}
+            value={b.pack}
+            onPick={(pack) =>
+              patch({
+                pack,
+                opened_at:
+                  pack === "已开封" ? b.opened_at || stamp() : undefined,
+                remaining: pack === "未开封" && !numeric ? 3 : b.remaining,
+              })
+            }
+          />
+        </div>
+      )}
       {b.pack === "已开封" && (
         <>
           <label>开封时间{date("opened_at", true)}</label>
@@ -514,12 +805,12 @@ function Panel({
       )}
       {valid.success && Number.isFinite(deadline(b).end) && (
         <small>
-          当前到期时间　{due(b)}
+          {packed ? "未开封到期时间" : "当前到期时间"}　{due(b)}
           {b.expires && !b.produced && !b.duration
             ? " · 按录入时间估算临期"
             : ""}
           {b.expires && b.duration
-            ? " · 推算生产时间 " + display(deadline(b).start, short)
+            ? " · 推算生产时间 " + display(deadline(b).start, hourly)
             : ""}
         </small>
       )}
@@ -534,6 +825,13 @@ function Panel({
       {siblings.length > 1 && (
         <>
           <h3>批次</h3>
+          {packed && (
+            <small>
+              全部批次共{" "}
+              {b.remaining + others.reduce((n, i) => n + i.remaining, 0)} 份 ·
+              上方为当前批次
+            </small>
+          )}
           {siblings.map((i) => (
             <button
               className="batch"
@@ -546,9 +844,15 @@ function Panel({
                 } else warn("请先完成当前批次");
               }}
             >
-              {due(i)}{" "}
+              {nextCheck(i) <= Date.now()
+                ? "待检查 · " + display(nextCheck(i), true)
+                : due(i)}{" "}
               <span>
-                {numeric ? i.remaining + " 个" : labels[i.remaining - 1]}
+                {packed
+                  ? i.remaining + " 份"
+                  : numeric
+                    ? i.remaining + " 个"
+                    : labels[i.remaining - 1]}
                 <ChevronRight />
               </span>
             </button>
@@ -570,7 +874,13 @@ function Panel({
         <button
           className="used"
           disabled={!!stale}
-          onClick={() => commit({ ...edit.initial!, remaining: 0 })}
+          onClick={() =>
+            commit({
+              ...edit.initial!,
+              remaining: 0,
+              openings: edit.initial!.mode === "独立包装" ? [] : undefined,
+            })
+          }
         >
           标记本批已用完
         </button>
@@ -585,6 +895,25 @@ function Preferences({
   moving: boolean;
   setMoving: (v: boolean) => void;
 }) {
+  const [copied, copyStatus] = useState(false);
+  useEffect(() => {
+    if (copied) {
+      const timer = setTimeout(() => copyStatus(false), 1800);
+      return () => clearTimeout(timer);
+    }
+  }, [copied]);
+  async function copyPath() {
+    try {
+      await navigator.clipboard.writeText(dir);
+      copyStatus(true);
+    } catch {
+      const range = document.createRange();
+      range.selectNodeContents(document.querySelector(".directory .path")!);
+      window.getSelection()?.removeAllRanges();
+      window.getSelection()?.addRange(range);
+      warn("路径已选中，请按 Ctrl+C 复制");
+    }
+  }
   const [dir, setDir] = useState(""),
     [target, choose] = useState("");
   useEffect(() => {
@@ -609,6 +938,7 @@ function Preferences({
     try {
       const cleaned = await relocate(target);
       setDir(target);
+      copyStatus(false);
       warn(
         cleaned
           ? "迁移完成。请让外部智能体改用新目录。"
@@ -670,10 +1000,25 @@ function Preferences({
               </div>
             </>
           ) : (
-            <button className="change-dir" onClick={pickDirectory}>
-              更改目录
-              <ChevronRight />
-            </button>
+            <div className="directory-links">
+              <button className="change-dir" onClick={pickDirectory}>
+                更改目录
+                <ChevronRight />
+              </button>
+              <button className="change-dir" disabled={!dir} onClick={copyPath}>
+                {copied ? (
+                  <>
+                    <Check />
+                    已复制
+                  </>
+                ) : (
+                  <>
+                    <Copy />
+                    复制路径
+                  </>
+                )}
+              </button>
+            </div>
           )}
         </section>
       )}
@@ -703,6 +1048,15 @@ function App() {
     [alert, notify] = useState("");
   const grid = useRef<HTMLDivElement>(null),
     drag = useRef("");
+  const checks = items.filter(
+    (b) =>
+      nextCheck(b) <= now &&
+      localStorage.getItem("check:" + b.id) !== String(nextCheck(b)) &&
+      (b.mode === "独立包装" ? portions([b]) : [b]).some(
+        (i) => state(i, now) !== "expired",
+      ),
+  );
+  const pending = checks[0];
   const category = seasoning ? "调味料" : "食材";
   const all = cards(
     items.filter((b) => categoryOf(b) === category),
@@ -720,7 +1074,9 @@ function App() {
     grid.current?.scrollTo(0, 0);
   }, [place, sealed, query, seasoning]);
   useEffect(() => {
-    const id = setInterval(() => tick(Date.now()), 15000);
+    const refresh = () => tick(Date.now());
+    const id = setInterval(refresh, 15000);
+    window.addEventListener("focus", refresh);
     const keydown = (e: KeyboardEvent) => {
       if (moving) return;
       if (e.key === "Escape") {
@@ -735,16 +1091,19 @@ function App() {
     window.addEventListener("keydown", keydown);
     return () => {
       clearInterval(id);
+      window.removeEventListener("focus", refresh);
       window.removeEventListener("keydown", keydown);
     };
   }, [panel, moving]);
   useEffect(() => {
-    const overdue = items.filter(
-      (b) =>
-        b.remaining &&
-        state(b, now) === "expired" &&
-        !localStorage.getItem("seen" + b.id + deadline(b).end),
-    );
+    const overdue = items
+      .flatMap<Item>((i) => (i.mode === "独立包装" ? portions([i]) : [i]))
+      .filter(
+        (b) =>
+          b.remaining &&
+          state(b, now) === "expired" &&
+          !localStorage.getItem("seen" + b.id + deadline(b).end),
+      );
     if (overdue.length) {
       notify([...new Set(overdue.map((b) => b.name))].join("、") + " 已过期");
       for (const b of overdue)
@@ -757,17 +1116,34 @@ function App() {
       return () => clearTimeout(id);
     }
   }, [undo]);
-  function apply(changes: Item[], before?: Item) {
+  function apply(changes: Item[], before?: Item[], undoing = false) {
+    if (!undoing)
+      changes = changes.map((c) =>
+        resetCheck(
+          items.find((i) => i.id === c.id),
+          c,
+        ),
+      );
     const next = items.map((i) => changes.find((c) => c.id === i.id) || i);
     for (const c of changes) if (!next.some((i) => i.id === c.id)) next.push(c);
-    if (changes.some((c) => !c.remaining))
+    if (
+      changes.some(
+        (c) =>
+          !c.remaining ||
+          (c.mode === "独立包装" &&
+            items.some((i) => i.id === c.id && i.remaining !== c.remaining)),
+      )
+    )
       restore({
-        old: items
-          .filter((i) => changes.some((c) => c.id === i.id))
-          .map((i) => (before?.id === i.id ? before : i)),
+        old: before ?? items.filter((i) => changes.some((c) => c.id === i.id)),
         next: changes,
         name: changes[0].name,
       });
+    const check = schema.safeParse({ schema_version: 1, items: next });
+    if (!check.success) {
+      notify(check.error.issues[0].message);
+      return;
+    }
     change(next);
   }
   function move(target: string) {
@@ -843,6 +1219,26 @@ function App() {
           未开封
         </button>
       </nav>
+      {!alert && pending && (
+        <div className="notice inspect">
+          <button onClick={() => select(pending)}>
+            <span>{pending.name}</span>　待检查
+            {checks.length > 1 ? "（另有 " + (checks.length - 1) + " 项）" : ""}
+          </button>
+          <button
+            aria-label="关闭检查提醒"
+            onClick={() => {
+              localStorage.setItem(
+                "check:" + pending.id,
+                String(nextCheck(pending)),
+              );
+              tick((t) => Math.max(t + 1, Date.now()));
+            }}
+          >
+            ×
+          </button>
+        </div>
+      )}
       {alert && (
         <button className="notice" onClick={() => notify("")}>
           {alert}　×
@@ -950,7 +1346,7 @@ function App() {
                     ),
                 )
               )
-                apply(undo.old);
+                apply(undo.old, undefined, true);
               else notify("库存已变更，无法撤销");
               restore(null);
             }}
@@ -963,7 +1359,7 @@ function App() {
         <div className="toast">
           {error || (
             <>
-              同一批次有两处修改
+              库存修改冲突，请选择要保留的版本
               <button onClick={() => sync("local")}>保留我的</button>
               <button onClick={() => sync("disk")}>采用文件</button>
             </>

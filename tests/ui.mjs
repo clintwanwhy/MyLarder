@@ -17,6 +17,38 @@ try {
   assert.equal(await cards.count(), 18);
   const click = (text) => page.getByText(text, { exact: true }).first().click();
   await page.locator(".notice").click();
+  const layout = await browser.newPage();
+  layout.setDefaultTimeout(3500);
+  const inventory = await page.evaluate(() =>
+    JSON.parse(localStorage.getItem("inventory.json")),
+  );
+  inventory.items = inventory.items.filter((b) => b.name === "牛奶");
+  for (const b of inventory.items) b.location = "冷藏";
+  await layout.addInitScript(
+    (data) => localStorage.setItem("inventory.json", JSON.stringify(data)),
+    inventory,
+  );
+  await layout.goto(server.resolvedUrls.local[0]);
+  const milkCard = layout.locator("article").filter({ hasText: "牛奶" });
+  for (const [width, height] of [
+    [760, 560],
+    [1920, 1080],
+    [1152, 740],
+  ]) {
+    await layout.setViewportSize({ width, height });
+    const top = milkCard.locator(".gauge:not(.reserve) .bars button").first();
+    const bottom = milkCard.locator(".reserve .sealed-bar");
+    const a = await top.boundingBox();
+    const b = await bottom.boundingBox();
+    assert.ok(
+      a.y + a.height <= b.y,
+      `牛奶上下余量条在 ${width} × ${height} 重叠`,
+    );
+    await top.click({ trial: true });
+    await bottom.click({ trial: true });
+  }
+  await milkCard.screenshot({ path: ".tools/milk.png" });
+  await layout.close();
   await page.screenshot({ path: ".tools/preview.png" });
   await page.getByLabel("设置").click();
   assert.equal(await page.getByText("滚动调节").count(), 0);
@@ -104,7 +136,7 @@ try {
   await click("调味料");
   assert.equal(await cards.count(), 1);
   assert.equal(await soy.getAttribute("class"), "soon");
-  await soy.locator(".sealed-bar.soon").waitFor();
+  await soy.locator(".sealed-bar").waitFor();
   await page.mouse.move(500, 50);
   await page.waitForTimeout(200);
   await page.screenshot({ path: ".tools/filtered.png" });
@@ -114,7 +146,7 @@ try {
     b.expires = b.produced;
     localStorage.setItem("inventory.json", JSON.stringify(s));
   });
-  await soy.locator(".sealed-bar.expired").waitFor();
+  await page.locator("article.expired").filter({ hasText: "生抽" }).waitFor();
   assert.equal(await soy.getAttribute("class"), "expired");
   await page.screenshot({ path: ".tools/expired.png" });
   await click("未开封");
@@ -158,6 +190,28 @@ try {
   await click("牛奶");
   await page.waitForTimeout(300);
   await page.screenshot({ path: ".tools/detail.png" });
+  const panel = page.locator("aside");
+  assert.equal(await panel.getByText("短保", { exact: true }).count(), 0);
+  const unit = panel.getByLabel("保质期单位");
+  assert.equal(await unit.inputValue(), "小时");
+  const expiry = panel.getByLabel("expires");
+  const original = await expiry.inputValue();
+  await unit.selectOption("天");
+  assert.equal(await expiry.inputValue(), original);
+  await unit.selectOption("小时");
+  await page.keyboard.press("Escape");
+  await page.getByLabel("添加食品").click();
+  await panel.getByPlaceholder("食品名称").fill("鲜奶测试");
+  await panel.getByText("普通", { exact: true }).click();
+  const start = panel.getByLabel("produced");
+  assert.equal(await start.getAttribute("type"), "date");
+  await unit.selectOption("小时");
+  assert.equal(await start.getAttribute("type"), "datetime-local");
+  await start.fill("2026-12-30T10:15");
+  await panel.getByPlaceholder("选填").first().fill("48");
+  await panel.getByText(/2027.01.01 10:15/).waitFor();
+  await unit.selectOption("天");
+  await panel.getByText(/2027.02.16 10:15/).waitFor();
   await page.keyboard.press("Escape");
   await page.getByLabel("添加食品").click();
   await page.getByPlaceholder("食品名称").fill("香菜");
@@ -182,6 +236,13 @@ try {
   settings.setDefaultTimeout(4000);
   await settings.addInitScript(() => {
     window.isTauri = true;
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: async (s) => {
+          window.copied = s;
+        },
+      },
+    });
     let path = "C:/MyLarder";
     const data = '{"schema_version":1,"items":[]}';
     window.__TAURI_INTERNALS__ = {
@@ -212,6 +273,151 @@ try {
   assert.equal(
     await settings.locator(".path").textContent(),
     "D:/厨房/MyLarder",
+  );
+  await settings.getByText("复制路径").click();
+  assert.equal(
+    await settings.evaluate(() => window.copied),
+    "D:/厨房/MyLarder",
+  );
+  const p = await browser.newPage({ viewport: { width: 1152, height: 740 } });
+  p.setDefaultTimeout(3500);
+  p.on("pageerror", console.error);
+  await p.addInitScript(() =>
+    localStorage.setItem("inventory.json", '{"schema_version":1,"items":[]}'),
+  );
+  await p.goto(server.resolvedUrls.local[0]);
+  const btn = (name) =>
+    p.getByRole("button", { name, exact: true }).first().click();
+  const add = async (name, mode) => {
+    await btn("添加食品");
+    await p.getByPlaceholder("食品名称").fill(name);
+    await btn(mode);
+  };
+  await add("洋葱", "数量");
+  await p.getByLabel("总数").fill("2");
+  await btn("添加");
+  const bars = p.locator("article .bars button");
+  assert.equal(await bars.count(), 2);
+  await bars.first().click();
+  assert.equal(await p.locator("article .full").count(), 1);
+  await bars.last().click();
+  await bars.first().dblclick();
+  assert.equal(await bars.count(), 0);
+  await btn("撤销");
+  assert.equal(await p.locator("article .full").count(), 2);
+  await add("金枪鱼罐头", "独立包装");
+  await p.getByLabel("独立包装剩余").fill("15");
+  await p.getByPlaceholder("选填").first().fill("48");
+  await btn("开封一份");
+  await btn("开封一份");
+  await p.getByText("未开封 13").waitFor();
+  await p.getByText("已开封 2").waitFor();
+  await p.screenshot({ path: ".tools/pack-panel.png" });
+  await btn("添加");
+  const pack = p.locator("article").filter({ hasText: "金枪鱼罐头" });
+  const check = async (n, k) => {
+    assert.equal(await pack.locator(".dot").count(), n);
+    assert.equal(await pack.locator(".ring").count(), k);
+  };
+  await check(15, 2);
+  assert.deepEqual(
+    await pack
+      .locator(".dot-row")
+      .evaluateAll((rows) => rows.map((r) => r.children.length)),
+    [8, 7],
+  );
+  await p.mouse.move(500, 50);
+  await p.waitForTimeout(350);
+  await p.screenshot({ path: ".tools/pack.png" });
+  const minus = async (n) => {
+    await pack.locator(".gauge").hover();
+    assert.equal(await pack.locator("input").inputValue(), String(n));
+    await btn("减少");
+  };
+  await minus(15);
+  await check(14, 1);
+  await btn("撤销");
+  await check(15, 2);
+  await btn("未开封");
+  await check(13, 0);
+  await minus(13);
+  await btn("未开封");
+  await check(14, 2);
+  const q = await browser.newPage({ viewport: { width: 1152, height: 740 } });
+  q.setDefaultTimeout(4000);
+  await q.addInitScript(() => {
+    const b = {
+      name: "苹果",
+      id: "fruit",
+      mode: "余量",
+      location: "常温",
+      pack: "无包装",
+      total: 3,
+      remaining: 3,
+      type: "无明确日期",
+      recorded_at: "2024-01-01T10:00",
+      check_interval: 3,
+      check_unit: "天",
+    };
+    localStorage.setItem(
+      "inventory.json",
+      JSON.stringify({
+        schema_version: 1,
+        items: [
+          b,
+          { ...b, id: "veg", name: "番茄", check_interval: undefined },
+          { ...b, id: "sealed", name: "番茄", pack: "未开封" },
+        ],
+      }),
+    );
+  });
+  await q.goto(server.resolvedUrls.local[0]);
+  const fruit = q.locator("article").filter({ hasText: "苹果" });
+  await q.locator("article.inspect").waitFor();
+  await q.locator(".reserve.inspect").waitFor();
+  const reminder = q.locator(".notice.inspect");
+  await reminder.getByText("苹果").click();
+  await q.getByLabel("检查周期单位").selectOption("小时");
+  await q.getByLabel("检查间隔").fill("6");
+  await q.waitForTimeout(300);
+  await q.screenshot({ path: ".tools/inspection.png" });
+  await q.getByText("已检查", { exact: true }).click();
+  assert.equal(await fruit.getAttribute("class"), "");
+  await reminder.getByText("番茄").waitFor();
+  await q.getByLabel("关闭检查提醒").click();
+  await q.locator(".reserve.inspect").waitFor();
+  await fruit.locator(".face").click();
+  await q.getByText(/下次检查/).waitFor();
+  await q.getByText("已检查", { exact: true }).click();
+  await q.waitForTimeout(600);
+  const external = async (change) => q.evaluate(change);
+  await external(() => {
+    const s = JSON.parse(localStorage.getItem("inventory.json"));
+    s.items[0].checked_at = "2024-01-02T10:00";
+    localStorage.setItem("inventory.json", JSON.stringify(s));
+  });
+  await reminder.getByText("苹果").waitFor();
+  await fruit.locator(".bars button").nth(1).click();
+  await reminder.waitFor({ state: "hidden" });
+  assert.equal(await fruit.getAttribute("class"), "");
+  await q.waitForTimeout(600);
+  await external(() => {
+    const s = JSON.parse(localStorage.getItem("inventory.json"));
+    s.items[0].remaining = 1;
+    s.items[0].checked_at = "2024-01-02T10:00";
+    localStorage.setItem("inventory.json", JSON.stringify(s));
+  });
+  await reminder.getByText("苹果").waitFor();
+  await external(() => {
+    const s = JSON.parse(localStorage.getItem("inventory.json"));
+    s.items[0].remaining = 2;
+    localStorage.setItem("inventory.json", JSON.stringify(s));
+  });
+  await reminder.waitFor({ state: "hidden" });
+  await q.waitForFunction(
+    () =>
+      JSON.parse(localStorage.getItem("inventory.json")).items[0].checked_at !==
+      "2024-01-02T10:00",
   );
   console.log("UI checks passed");
 } finally {
