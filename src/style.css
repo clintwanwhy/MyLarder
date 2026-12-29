@@ -217,12 +217,27 @@ article.expired {
   color: #96a480;
   font-size: 2em;
 }
-.open {
+.marks {
   position: absolute;
   right: 6%;
   top: 5%;
-  width: 15%;
-  height: 13%;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: #183919;
+  pointer-events: none;
+}
+.marks svg {
+  width: min(13.5cqw, 11.2cqh);
+  height: auto;
+  display: block;
+  stroke-width: 1.75;
+}
+.face .art[data-food="牛肉"] {
+  translate: 0 6%;
+}
+.face .art[data-food="黄油"] {
+  translate: 0 8%;
 }
 .gauge {
   height: 14%;
@@ -299,6 +314,34 @@ article > .gauge.reserve {
 }
 .dot-row:has(:nth-child(10)) .dot:nth-child(6) {
   margin-left: 4px;
+}
+.loose .dot {
+  width: 11px;
+  height: 11px;
+  margin: 0.5px;
+  border-radius: 3px;
+}
+.loose .dot:not(.soon, .expired, .inspect) {
+  color: var(--secondary, #207328);
+}
+.loose .dot-row:has(:nth-child(10)) .dot:nth-child(6) {
+  margin-left: 4.5px;
+}
+
+.legacy-count {
+  color: var(--secondary, #207328);
+  font-variant-numeric: tabular-nums;
+}
+article:has(.reserve) .loose {
+  min-height: 0;
+}
+article:has(.reserve) .loose .dots {
+  gap: 1px;
+}
+article:has(.reserve) .loose .dot {
+  width: min(11px, 3.6cqh);
+  height: min(11px, 3.6cqh);
+  border-radius: min(3px, 1cqh);
 }
 .dot.ring {
   border: 3px solid currentColor;
@@ -650,4 +693,22 @@ article.inspect,
   padding: 7px 12px;
   border-radius: 10px;
   font-size: 15px;
+}
+.delete-batch,
+.delete-confirm button:last-child {
+  color: #aa4134;
+}
+.delete-confirm {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 15px;
+  padding: 14px 0;
+}
+.delete-confirm span {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.delete-confirm button {
+  flex-shrink: 0;
 }

@@ -17,6 +17,15 @@ try {
   assert.equal(await cards.count(), 18);
   const click = (text) => page.getByText(text, { exact: true }).first().click();
   await page.locator(".notice").click();
+  const toastCards = cards.filter({ hasText: "吐司" });
+  assert.deepEqual(await toastCards.locator("strong").allTextContents(), [
+    "吐司",
+    "吐司",
+  ]);
+  assert.equal(
+    await toastCards.locator(".storage-mark title").textContent(),
+    "冷冻",
+  );
   const layout = await browser.newPage();
   layout.setDefaultTimeout(3500);
   const inventory = await page.evaluate(() =>
@@ -36,6 +45,10 @@ try {
     [1152, 740],
   ]) {
     await layout.setViewportSize({ width, height });
+    const thermometer = await milkCard.locator(".storage-mark").boundingBox();
+    const opened = await milkCard.locator(".open").boundingBox();
+    assert.equal(thermometer.y, opened.y);
+    assert.equal(opened.x - thermometer.x - thermometer.width, 5);
     const top = milkCard.locator(".gauge:not(.reserve) .bars button").first();
     const bottom = milkCard.locator(".reserve .sealed-bar");
     const a = await top.boundingBox();
@@ -48,6 +61,17 @@ try {
     await bottom.click({ trial: true });
   }
   await milkCard.screenshot({ path: ".tools/milk.png" });
+  await layout.locator("nav").getByText("冷藏").click();
+  assert.equal(await milkCard.locator(".storage-mark").count(), 0);
+  assert.equal(await milkCard.locator(".open").count(), 1);
+  await layout.locator("nav").getByText("冷冻").click();
+  await layout.getByLabel("添加食品").click();
+  await layout.getByPlaceholder("食品名称").fill("牛奶");
+  await layout
+    .locator("aside")
+    .getByRole("button", { name: "冷冻", pressed: true })
+    .waitFor();
+  await layout.keyboard.press("Escape");
   await layout.close();
   await page.screenshot({ path: ".tools/preview.png" });
   await page.getByLabel("设置").click();
@@ -293,18 +317,104 @@ try {
     await p.getByPlaceholder("食品名称").fill(name);
     await btn(mode);
   };
-  await add("洋葱", "数量");
-  await p.getByLabel("总数").fill("2");
+  await add("洋葱", "散装数目");
+  const detail = p.locator("aside");
+  const assertLoose = async () => {
+    assert.equal(
+      await detail
+        .getByText(/无包装|已开封|未开封|开封时间|开封后期限/)
+        .count(),
+      0,
+    );
+  };
+  await assertLoose();
+  await btn("余量");
+  await btn("已开封");
+  await btn("散装数目");
+  await assertLoose();
+  await p.waitForTimeout(300);
+  await p.screenshot({ path: ".tools/loose.png" });
+  assert.equal(await detail.getByText("总数").count(), 0);
+  await p.getByLabel("散装数目剩余").fill("2");
+  await p.getByLabel("检查间隔").fill("3");
   await btn("添加");
-  const bars = p.locator("article .bars button");
-  assert.equal(await bars.count(), 2);
-  await bars.first().click();
-  assert.equal(await p.locator("article .full").count(), 1);
-  await bars.last().click();
-  await bars.first().dblclick();
-  assert.equal(await bars.count(), 0);
+  const loose = p.locator("article .loose");
+  const squares = loose.locator(".dot");
+  assert.equal(await squares.count(), 2);
+  const a = await squares.first().boundingBox(),
+    b = await squares.last().boundingBox();
+  assert.deepEqual([a.width, a.height, b.x - a.x], [11, 11, 16]);
+  assert.equal(
+    await squares.first().evaluate((el) => getComputedStyle(el).borderRadius),
+    "3px",
+  );
+  await loose.hover();
+  await btn("减少");
+  assert.equal(await squares.count(), 1);
+  await btn("减少");
+  assert.equal(await squares.count(), 0);
   await btn("撤销");
-  assert.equal(await p.locator("article .full").count(), 2);
+  assert.equal(await squares.count(), 1);
+  await loose.hover();
+  await btn("增加");
+  const looseInput = loose.getByLabel("剩余数量");
+  assert.equal(await looseInput.inputValue(), "2");
+  for (const n of [1, 3, 5, 10, 11, 15, 20]) {
+    await looseInput.fill(String(n));
+    await looseInput.press("Enter");
+    assert.equal(await squares.count(), n);
+    assert.deepEqual(
+      await loose
+        .locator(".dot-row")
+        .evaluateAll((rs) => rs.map((r) => r.children.length)),
+      n > 10 ? [Math.ceil(n / 2), Math.floor(n / 2)] : [n],
+    );
+  }
+  assert.ok(await loose.getByLabel("增加").isDisabled());
+  await looseInput.fill("21");
+  await looseInput.press("Enter");
+  assert.equal(await looseInput.inputValue(), "20");
+  const assertLocked = async (mode) => {
+    await detail.getByText(mode, { exact: true }).first().waitFor();
+    for (const name of ["散装数目", "独立包装", "余量"])
+      assert.equal(
+        await detail.getByRole("button", { name, exact: true }).count(),
+        0,
+      );
+  };
+  await p.locator("article .face").click();
+  await assertLocked("散装数目");
+  assert.equal(await detail.getByText("总数").count(), 0);
+  await assertLoose();
+  await p.keyboard.press("Escape");
+  await add("牛奶", "余量");
+  await btn("已开封");
+  await btn("添加");
+  const dairy = p.locator("article").filter({ hasText: "牛奶" });
+  await dairy.locator(".face").click();
+  await assertLocked("余量");
+  await p.keyboard.press("Escape");
+  await add("牛奶", "独立包装");
+  await btn("添加");
+  await detail.getByText(/已有其他库存模式/).waitFor();
+  await p.keyboard.press("Escape");
+  assert.equal(await dairy.count(), 1);
+  await dairy.locator(".face").click();
+  await btn("删除本批次");
+  await btn("取消");
+  await btn("删除本批次");
+  await btn("确认删除");
+  assert.equal(await dairy.count(), 0);
+  await add("牛奶", "独立包装");
+  await p.getByLabel("独立包装剩余").fill("3");
+  await btn("开封一份");
+  await btn("添加");
+  assert.equal(await dairy.locator(".dot").count(), 3);
+  assert.equal(await dairy.locator(".ring").count(), 1);
+  await dairy.locator(".face").click();
+  await assertLocked("独立包装");
+  await btn("删除本批次");
+  await btn("确认删除");
   await add("金枪鱼罐头", "独立包装");
   await p.getByLabel("独立包装剩余").fill("15");
   await p.getByPlaceholder("选填").first().fill("48");
@@ -332,10 +442,11 @@ try {
   const minus = async (n) => {
     await pack.locator(".gauge").hover();
     assert.equal(await pack.locator("input").inputValue(), String(n));
-    await btn("减少");
+    await pack.getByLabel("减少").click();
   };
   await minus(15);
   await check(14, 1);
+  assert.equal(await squares.count(), 20);
   await btn("撤销");
   await check(15, 2);
   await btn("未开封");
@@ -376,6 +487,22 @@ try {
   await q.locator("article.inspect").waitFor();
   await q.locator(".reserve.inspect").waitFor();
   const reminder = q.locator(".notice.inspect");
+  await reminder.getByText("苹果").click();
+  await q.getByText("标记本批已用完").click();
+  await fruit.waitFor({ state: "detached" });
+  await q.waitForFunction(
+    () =>
+      JSON.parse(localStorage.getItem("inventory.json")).items[0].remaining ===
+      0,
+  );
+  await reminder.getByText("番茄").waitFor();
+  await q.getByText("撤销").click();
+  await reminder.getByText("苹果").waitFor();
+  assert.equal(await fruit.getAttribute("class"), "inspect");
+  await fruit.locator(".bars button").first().dblclick();
+  await fruit.waitFor({ state: "detached" });
+  await q.getByText("撤销").click();
+  assert.equal(await fruit.locator(".full").count(), 3);
   await reminder.getByText("苹果").click();
   await q.getByLabel("检查周期单位").selectOption("小时");
   await q.getByLabel("检查间隔").fill("6");
@@ -419,6 +546,54 @@ try {
       JSON.parse(localStorage.getItem("inventory.json")).items[0].checked_at !==
       "2024-01-02T10:00",
   );
+  await q.evaluate(() => {
+    const s = JSON.parse(localStorage.getItem("inventory.json"));
+    Object.assign(s.items[0], {
+      mode: "数量",
+      id: "counted",
+      total: 6,
+      remaining: 1,
+    });
+    localStorage.setItem("inventory.json", JSON.stringify(s));
+  });
+  await fruit.locator(".numeric").hover();
+  await fruit.getByLabel("减少").click();
+  await fruit.waitFor({ state: "detached" });
+  await q.getByText("撤销").click();
+  await fruit.locator(".face").click();
+  await q.getByText("标记本批已用完").click();
+  await fruit.waitFor({ state: "detached" });
+  const old = await browser.newPage();
+  old.setDefaultTimeout(4000);
+  await old.addInitScript(() =>
+    localStorage.setItem(
+      "inventory.json",
+      JSON.stringify({
+        schema_version: 1,
+        items: [
+          {
+            name: "鸡蛋",
+            mode: "数量",
+            total: 30,
+            remaining: 21,
+            location: "冷藏",
+            id: "old",
+            recorded_at: "2026-01-01",
+            type: "无明确日期",
+            pack: "无包装",
+          },
+        ],
+      }),
+    ),
+  );
+  await old.goto(server.resolvedUrls.local[0]);
+  await old.locator(".legacy-count").waitFor();
+  await old.locator(".loose").hover();
+  assert.ok(await old.getByLabel("增加").isDisabled());
+  await old.getByLabel("减少").click();
+  assert.equal(await old.locator(".dot").count(), 20);
+  await old.getByText("撤销").click();
+  assert.equal(await old.locator(".legacy-count").textContent(), "21");
   console.log("UI checks passed");
 } finally {
   await browser.close();

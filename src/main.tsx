@@ -17,6 +17,8 @@ import {
 } from "lucide-react";
 import {
   Item,
+  modeLabel,
+  modeError,
   names,
   places,
   categories,
@@ -34,7 +36,9 @@ import {
   unopened,
   worst,
   splitRows,
-  stats,
+  remainingCount,
+  looseLimit,
+  looseTotals,
   deadline,
   nextCheck,
   resetCheck,
@@ -59,6 +63,7 @@ function Art({ name }: { name: string }) {
   ) : (
     <div
       className="art"
+      data-food={names[i]}
       style={{
         backgroundPosition:
           ((i % 4) * 100) / 3 + "% " + (Math.floor(i / 4) * 100) / 3 + "%",
@@ -82,6 +87,42 @@ function SaltShaker() {
     </svg>
   );
 }
+function StorageMark({ location }: { location: Item["location"] }) {
+  if (location === "常温") return null;
+  return (
+    <svg
+      className="storage-mark"
+      viewBox="0 0 32 32"
+      fill="none"
+      stroke="currentColor"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <title>{location}</title>
+      {location === "冷藏" ? (
+        <>
+          <path d="M11 18.6V7a3.6 3.6 0 0 1 7.2 0v11.6a6 6 0 1 1-7.2 0Z" />
+          <circle
+            cx="14.6"
+            cy="23.4"
+            r="2.55"
+            stroke="none"
+            fill="currentColor"
+          />
+          <path d="M14.6 23V16M22 8h3.5M22 13h2.5" />
+        </>
+      ) : (
+        Array.from({ length: 6 }, (_, i) => (
+          <path
+            key={i}
+            transform={"rotate(" + i * 60 + " 16 16)"}
+            d="M16 16V2.5M12.5 5.5 16 9l3.5-3.5"
+          />
+        ))
+      )}
+    </svg>
+  );
+}
 function Open() {
   return (
     <svg
@@ -99,7 +140,7 @@ function Open() {
     </svg>
   );
 }
-function Dots({ units }: { units: ReturnType<typeof portions> }) {
+function Dots({ units, loose = false }: { units: Item[]; loose?: boolean }) {
   const mixed = new Set(units.map((u) => state(u))).size > 1;
   return (
     <div className="dots" aria-hidden="true">
@@ -110,7 +151,7 @@ function Dots({ units }: { units: ReturnType<typeof portions> }) {
               key={j}
               className={[
                 "dot",
-                u.opened_at ? "ring" : "",
+                !loose && u.opened_at ? "ring" : "",
                 mixed ? state(u) : "",
               ].join(" ")}
             />
@@ -123,6 +164,7 @@ function Dots({ units }: { units: ReturnType<typeof portions> }) {
 type Apply = (updates: Item[], before?: Item[]) => void;
 function Card({
   g,
+  showLocation,
   reserve,
   filtered,
   edit,
@@ -131,6 +173,7 @@ function Card({
 }: {
   g: Item[];
   reserve?: Item[];
+  showLocation: boolean;
   filtered: boolean;
   edit: (b: Item) => void;
   apply: Apply;
@@ -161,7 +204,10 @@ function Card({
           )
         }
       >
-        {visible.some((u) => u.opened_at) && <Open />}
+        <span className="marks">
+          {showLocation && <StorageMark location={b.location} />}
+          {visible.some((u) => u.opened_at) && <Open />}
+        </span>
         <Art name={b.name} />
         <strong>{b.name}</strong>
       </button>
@@ -187,13 +233,15 @@ function Gauge({
     packed = b.mode === "独立包装",
     numeric = b.mode === "数量",
     sealed = b.pack === "未开封";
-  const values = stats(g);
-  const units = packed ? portions(g, filtered) : [];
-  const n = packed ? units.length : values.n;
-  const max = packed ? 20 - values.n + n : values.max;
-  const small = numeric && max <= 3;
-  const hover = packed || (numeric && !small);
-  const level = small ? n : values.level;
+  const total = remainingCount(g);
+  const units = packed
+    ? portions(g, filtered)
+    : numeric && total <= looseLimit
+      ? g.flatMap((item) => Array<Item>(item.remaining).fill(item))
+      : [];
+  const n = packed ? units.length : total;
+  const max = packed ? 20 - total + n : Math.max(n, looseLimit);
+  const hover = packed || numeric;
   const before = useRef<Item[] | undefined>(undefined);
   const set = (v: number) => {
     if (!Number.isInteger(v) || v < 0 || v > max || v === n) return;
@@ -204,43 +252,41 @@ function Gauge({
       className={[
         "gauge",
         extra ? "reserve" : "",
-        hover ? "numeric" : "",
-        packed ? "individual" : "",
+        hover ? "numeric individual" : "",
+        numeric ? "loose" : "",
         extra ? worst(g) : "",
       ].join(" ")}
     >
       <div className="bars">
-        {packed ? (
-          <Dots units={units} />
-        ) : sealed && !numeric ? (
+        {hover ? (
+          numeric && n > looseLimit ? (
+            <span className="legacy-count">{n}</span>
+          ) : (
+            <Dots units={units} loose={numeric} />
+          )
+        ) : sealed ? (
           <button
             className="sealed-bar"
             title={b.name + " · 未开封 · " + due(b)}
             onClick={() => edit(b)}
           />
         ) : (
-          Array.from({ length: small ? max : 3 }, (_, i) => {
-            const l = numeric ? String(i + 1) : labels[i];
+          labels.map((l, i) => {
             return (
               <button
                 key={i}
                 aria-label={b.name + " " + l}
-                title={hover ? undefined : i === 0 ? l + " · 双击用完" : l}
-                className={i < level ? "full" : ""}
-                tabIndex={hover ? -1 : 0}
+                title={i === 0 ? l + " · 双击用完" : l}
+                className={i < b.remaining ? "full" : ""}
                 onClick={(e) => {
-                  if (hover || e.detail > 1) return;
+                  if (e.detail > 1) return;
                   before.current = g;
-                  if (small) set(i + 1);
-                  else apply([{ ...b, remaining: i + 1 }]);
+                  apply([{ ...b, remaining: i + 1 }]);
                 }}
                 onDoubleClick={() => {
-                  if (hover || i !== 0) return;
+                  if (i !== 0) return;
                   const old = before.current ?? g;
-                  apply(
-                    small ? count(old, 0) : [{ ...b, remaining: 0 }],
-                    small ? old : [old[0]],
-                  );
+                  apply([{ ...b, remaining: 0 }], [old[0]]);
                 }}
               />
             );
@@ -305,30 +351,46 @@ function Options({
 }
 function Panel({
   edit,
+  preferLocation,
   items,
   close,
   save,
+  remove,
   select,
 }: {
   edit: Edit;
+  preferLocation: boolean;
   items: Item[];
   close: () => void;
   save: (b: Item) => void;
+  remove: () => void;
   select: (b: Item) => void;
 }) {
+  const locationChosen = useRef(preferLocation);
+  const [deleting, confirmDelete] = useState(false);
   const [b, set] = useState(edit.item),
     [error, warn] = useState("");
   const patch = (p: Partial<Item>) => {
+    confirmDelete(false);
     set({ ...b, ...p });
     warn("");
   };
   const packed = b.mode === "独立包装";
   const opened = b.openings ?? [];
   const others = items.filter((i) => i.id !== b.id && key(i) === key(b));
-  const capacity = 20 - others.reduce((n, i) => n + i.remaining, 0);
+  const capacity = Math.max(
+    b.mode === "数量" && edit.initial && key(edit.initial) === key(b)
+      ? edit.initial.remaining
+      : 0,
+    20 - remainingCount(others),
+  );
   const originalCount = useRef<Item | null>(null);
   const changeRemaining = (n: number) => {
     if (!Number.isInteger(n) || n < 0 || n > capacity) return;
+    if (!packed) {
+      patch({ remaining: n, total: Math.max(looseLimit, n) });
+      return;
+    }
     const base = originalCount.current ?? b;
     patch(
       n === base.remaining ? base : adjustPacks([base], n - base.remaining)[0],
@@ -354,6 +416,11 @@ function Panel({
       warn(!b.name.trim() ? "请输入食品名称" : v.error.issues[0].message);
       return;
     }
+    const invalid = modeError(items, v.data.items);
+    if (invalid) {
+      warn(invalid);
+      return;
+    }
     if (!edit.initial && !next.remaining) {
       warn("请至少添加一份");
       return;
@@ -366,6 +433,13 @@ function Panel({
           key(i) === key(original) ? { ...i, category: categoryOf(next) } : i,
         ),
       });
+      if (check.success) {
+        const issue = modeError(items, check.data.items);
+        if (issue) {
+          warn(issue);
+          return;
+        }
+      }
       if (!check.success) {
         warn(check.error.issues[0].message);
         return;
@@ -467,15 +541,31 @@ function Panel({
           value={b.name}
           onChange={(e) => {
             const name = e.target.value,
-              prev = items.find((i) => i.name === name);
+              prev =
+                items.find(
+                  (i) =>
+                    i.remaining &&
+                    i.name === name &&
+                    categoryOf(i) === categoryOf(b) &&
+                    i.location === b.location,
+                ) ??
+                items.find(
+                  (i) =>
+                    i.remaining &&
+                    i.name === name &&
+                    categoryOf(i) === categoryOf(b),
+                ) ??
+                items.find((i) => i.name === name);
             if (!edit.initial && prev)
               patch({
                 name,
-                location: prev.location,
+                location: locationChosen.current ? b.location : prev.location,
                 mode: prev.mode,
-                remaining: prev.mode === "独立包装" ? 1 : prev.total,
+                produced: undefined,
+                expires: undefined,
+                remaining: prev.mode === "余量" ? 3 : 1,
                 openings: prev.mode === "独立包装" ? [] : undefined,
-                total: prev.total,
+                total: prev.mode === "余量" ? 3 : 20,
                 type: prev.type,
                 duration: prev.duration,
                 unit: prev.unit,
@@ -484,12 +574,13 @@ function Panel({
                 pack:
                   prev.mode === "独立包装"
                     ? "独立包装"
-                    : prev.pack === "无包装"
+                    : prev.mode === "数量" || prev.pack === "无包装"
                       ? "无包装"
                       : "未开封",
                 opened_at: undefined,
-                open_duration: prev.open_duration,
-                open_unit: prev.open_unit,
+                open_duration:
+                  prev.mode === "数量" ? undefined : prev.open_duration,
+                open_unit: prev.mode === "数量" ? undefined : prev.open_unit,
               });
             else patch({ name });
           }}
@@ -513,96 +604,93 @@ function Panel({
         <Options
           choices={places}
           value={b.location}
-          onPick={(location) => patch({ location })}
+          onPick={(location) => {
+            locationChosen.current = true;
+            patch({ location });
+          }}
         />
       </div>
       <div className="row">
         库存
-        <Options
-          choices={["余量", "数量", "独立包装"]}
-          value={b.mode}
-          onPick={(mode) => {
-            if (mode === b.mode) return;
-            if (mode === "独立包装") {
-              if (numeric && b.remaining > 20) {
-                warn("独立包装最多 20 份");
-                return;
-              }
-              const n = numeric ? b.remaining : 1;
+        {edit.initial ? (
+          <span title="库存模式已锁定，如需更换请删除后重新添加">
+            {modeLabel(b.mode)}
+          </span>
+        ) : (
+          <Options
+            choices={["余量", "散装数目", "独立包装"]}
+            value={modeLabel(b.mode)}
+            onPick={(label) => {
+              if (label === modeLabel(b.mode)) return;
+              const mode = label === "散装数目" ? "数量" : label;
+              const independent = mode === "独立包装";
               patch({
                 mode,
-                total: 20,
-                remaining: n,
-                pack: "独立包装",
+                total: mode === "余量" ? 3 : 20,
+                remaining: mode === "余量" ? 3 : 1,
+                pack: independent ? "独立包装" : "无包装",
                 opened_at: undefined,
-                openings: b.opened_at && n ? [b.opened_at] : [],
-                ...(["年", "月"].includes(b.open_unit ?? "")
-                  ? { open_duration: undefined, open_unit: "小时" as const }
-                  : { open_unit: b.open_unit ?? "小时" }),
+                openings: independent ? [] : undefined,
+                open_duration: undefined,
+                open_unit: independent ? "小时" : undefined,
               });
-            } else {
-              if (packed && opened.length) {
-                warn("请先移除开封记录，再更换计量方式");
-                return;
-              }
-              const n =
-                mode === "余量" ? 3 : packed ? Math.max(1, b.remaining) : 1;
-              patch({
-                mode,
-                total: n,
-                remaining: n,
-                openings: undefined,
-                pack: packed ? "未开封" : b.pack,
-              });
-            }
-          }}
-        />
+            }}
+          />
+        )}
       </div>
-      {packed ? (
+      {(packed || numeric) && (
+        <label>
+          剩余
+          <span>
+            <button
+              disabled={!b.remaining}
+              onClick={() => changeRemaining(b.remaining - 1)}
+            >
+              −
+            </button>
+            <input
+              aria-label={packed ? "独立包装剩余" : "散装数目剩余"}
+              onFocus={(e) => {
+                originalCount.current = b;
+                e.target.select();
+              }}
+              onBlur={() => {
+                originalCount.current = null;
+              }}
+              type="number"
+              min={0}
+              max={Math.max(capacity, 0)}
+              value={b.remaining || ""}
+              onChange={(e) => {
+                if (e.target.value === "") {
+                  patch({ remaining: 0, openings: packed ? [] : undefined });
+                  return;
+                }
+                const n = +e.target.value;
+                if (n > capacity) {
+                  warn(
+                    packed
+                      ? "同一食品最多 20 份"
+                      : capacity > 20
+                        ? "旧库存超过 20 个，只能减少"
+                        : `同一食品合计最多 20 个，本批最多可填 ${capacity} 个`,
+                  );
+                  return;
+                }
+                changeRemaining(n);
+              }}
+            />
+            <button
+              disabled={b.remaining >= capacity}
+              onClick={() => changeRemaining(b.remaining + 1)}
+            >
+              ＋
+            </button>
+          </span>
+        </label>
+      )}
+      {packed && (
         <>
-          <label>
-            剩余
-            <span>
-              <button
-                disabled={!b.remaining}
-                onClick={() => changeRemaining(b.remaining - 1)}
-              >
-                −
-              </button>
-              <input
-                aria-label="独立包装剩余"
-                onFocus={(e) => {
-                  originalCount.current = b;
-                  e.target.select();
-                }}
-                onBlur={() => {
-                  originalCount.current = null;
-                }}
-                type="number"
-                min={0}
-                max={Math.max(capacity, 0)}
-                value={b.remaining || ""}
-                onChange={(e) => {
-                  if (e.target.value === "") {
-                    patch({ remaining: 0, openings: [] });
-                    return;
-                  }
-                  const n = +e.target.value;
-                  if (n > capacity) {
-                    warn("同一食品最多 20 份");
-                    return;
-                  }
-                  changeRemaining(n);
-                }}
-              />
-              <button
-                disabled={b.remaining >= capacity}
-                onClick={() => changeRemaining(b.remaining + 1)}
-              >
-                ＋
-              </button>
-            </span>
-          </label>
           <div className="pack-summary">
             <span>
               <i className="dot" />
@@ -659,62 +747,16 @@ function Panel({
             );
           })}
         </>
-      ) : numeric ? (
-        <>
-          <label>
-            总数
-            <input
-              type="number"
-              min={1}
-              value={b.total || ""}
-              onChange={(e) => {
-                const total = +e.target.value;
-                patch({
-                  total,
-                  ...(!edit.initial && b.remaining === b.total
-                    ? { remaining: total }
-                    : {}),
-                });
-              }}
-            />
-          </label>
-          <label>
-            剩余
-            <span>
-              <button
-                onClick={() =>
-                  patch({ remaining: Math.max(0, b.remaining - 1) })
-                }
-              >
-                −
-              </button>
-              <input
-                type="number"
-                min={0}
-                max={b.total}
-                value={b.remaining}
-                onChange={(e) => patch({ remaining: +e.target.value })}
-              />
-              <button
-                disabled={b.remaining >= b.total}
-                onClick={() => patch({ remaining: b.remaining + 1 })}
-              >
-                ＋
-              </button>
-            </span>
-          </label>
-        </>
-      ) : (
-        b.pack !== "未开封" && (
-          <div className="row">
-            余量
-            <Options
-              choices={labels}
-              value={labels[b.remaining - 1]}
-              onPick={(v) => patch({ remaining: labels.indexOf(v) + 1 })}
-            />
-          </div>
-        )
+      )}
+      {b.mode === "余量" && b.pack !== "未开封" && (
+        <div className="row">
+          余量
+          <Options
+            choices={labels}
+            value={labels[b.remaining - 1]}
+            onPick={(v) => patch({ remaining: labels.indexOf(v) + 1 })}
+          />
+        </div>
       )}
       <div className="row">
         保质期
@@ -780,7 +822,13 @@ function Panel({
           )}
         </>
       )}
-      {!packed && (
+      {numeric && b.pack !== "无包装" && (
+        <small>
+          旧版记录 · {b.pack}
+          {b.opened_at ? " · " + display(time(b.opened_at), true) : ""}
+        </small>
+      )}
+      {b.mode === "余量" && (
         <div className="row">
           包装
           <Options
@@ -797,7 +845,7 @@ function Panel({
           />
         </div>
       )}
-      {b.pack === "已开封" && (
+      {!numeric && b.pack === "已开封" && (
         <>
           <label>开封时间{date("opened_at", true)}</label>
           <label>开封后期限{duration(true)}</label>
@@ -885,6 +933,24 @@ function Panel({
           标记本批已用完
         </button>
       )}
+      {edit.initial &&
+        (deleting ? (
+          <div className="delete-confirm">
+            <span>删除「{edit.initial.name}」当前批次？</span>
+            <button onClick={() => confirmDelete(false)}>取消</button>
+            <button disabled={!!stale} onClick={remove}>
+              确认删除
+            </button>
+          </div>
+        ) : (
+          <button
+            className="used delete-batch"
+            disabled={!!stale}
+            onClick={() => confirmDelete(true)}
+          >
+            删除本批次
+          </button>
+        ))}
     </>
   );
 }
@@ -1033,7 +1099,7 @@ function Preferences({
 }
 function App() {
   const { items, error, ready, conflict } = useStore();
-  const [place, filter] = useState("全部"),
+  const [place, filter] = useState<"全部" | Item["location"]>("全部"),
     [seasoning, setSeasoning] = useState(false),
     [sealed, toggle] = useState(false),
     [query, search] = useState<string | null>(null);
@@ -1042,6 +1108,7 @@ function App() {
   const [undo, restore] = useState<{
     old: Item[];
     next: Item[];
+    limits: Map<string, number>;
     name: string;
   } | null>(null);
   const [now, tick] = useState(Date.now()),
@@ -1057,6 +1124,12 @@ function App() {
       ),
   );
   const pending = checks[0];
+  const noticeName = (b: Item) =>
+    items.some(
+      (i) => i.remaining && i.location !== b.location && i.name === b.name,
+    )
+      ? b.name + "（" + b.location + "）"
+      : b.name;
   const category = seasoning ? "调味料" : "食材";
   const all = cards(
     items.filter((b) => categoryOf(b) === category),
@@ -1105,7 +1178,7 @@ function App() {
           !localStorage.getItem("seen" + b.id + deadline(b).end),
       );
     if (overdue.length) {
-      notify([...new Set(overdue.map((b) => b.name))].join("、") + " 已过期");
+      notify([...new Set(overdue.map(noticeName))].join("、") + " 已过期");
       for (const b of overdue)
         localStorage.setItem("seen" + b.id + deadline(b).end, "1");
     }
@@ -1126,24 +1199,30 @@ function App() {
       );
     const next = items.map((i) => changes.find((c) => c.id === i.id) || i);
     for (const c of changes) if (!next.some((i) => i.id === c.id)) next.push(c);
+    const check = schema.safeParse({ schema_version: 1, items: next });
+    if (!check.success) {
+      notify(check.error.issues[0].message);
+      return;
+    }
+    const issue = modeError(items, next, undoing ? undo?.limits : undefined);
+    if (issue) {
+      notify(issue);
+      return;
+    }
     if (
       changes.some(
         (c) =>
           !c.remaining ||
-          (c.mode === "独立包装" &&
+          (c.mode !== "余量" &&
             items.some((i) => i.id === c.id && i.remaining !== c.remaining)),
       )
     )
       restore({
         old: before ?? items.filter((i) => changes.some((c) => c.id === i.id)),
         next: changes,
+        limits: looseTotals(items),
         name: changes[0].name,
       });
-    const check = schema.safeParse({ schema_version: 1, items: next });
-    if (!check.success) {
-      notify(check.error.issues[0].message);
-      return;
-    }
     change(next);
   }
   function move(target: string) {
@@ -1191,13 +1270,21 @@ function App() {
         <button
           aria-label="添加食品"
           className="add"
-          onClick={() => open({ item: { ...fresh(), category } })}
+          onClick={() =>
+            open({
+              item: {
+                ...fresh(),
+                category,
+                location: place === "全部" ? "常温" : place,
+              },
+            })
+          }
         >
           <Plus />
         </button>
       </header>
       <nav>
-        {["全部", ...places].map((p) => (
+        {(["全部", ...places] as const).map((p) => (
           <button key={p} aria-pressed={place === p} onClick={() => filter(p)}>
             {p}
           </button>
@@ -1222,7 +1309,7 @@ function App() {
       {!alert && pending && (
         <div className="notice inspect">
           <button onClick={() => select(pending)}>
-            <span>{pending.name}</span>　待检查
+            <span>{noticeName(pending)}</span>　待检查
             {checks.length > 1 ? "（另有 " + (checks.length - 1) + " 项）" : ""}
           </button>
           <button
@@ -1256,6 +1343,7 @@ function App() {
         {visible.map(({ main: g, reserve }) => (
           <Card
             key={key(g[0])}
+            showLocation={place === "全部"}
             g={g}
             edit={select}
             reserve={reserve}
@@ -1307,9 +1395,16 @@ function App() {
               <Panel
                 key={panel.item.id}
                 edit={panel}
+                preferLocation={place !== "全部"}
                 items={items}
                 select={select}
                 close={() => open(null)}
+                remove={() => {
+                  if (!panel.initial || error || conflict) return;
+                  change(items.filter((i) => i.id !== panel.initial!.id));
+                  restore(null);
+                  open(null);
+                }}
                 save={(b) => {
                   const old = panel.initial;
                   // Move both opened and sealed batches together when reclassifying a card.

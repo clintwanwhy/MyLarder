@@ -74,6 +74,65 @@ const batch = z.preprocess((raw) => {
   };
 }, currentBatch);
 export type Item = z.infer<typeof currentBatch>;
+// Keep the established JSON value for compatibility with existing inventories.
+export const modeLabel = (mode: Item["mode"]) =>
+  mode === "数量" ? "散装数目" : mode;
+export const looseLimit = 20;
+export function looseTotals(items: Item[]) {
+  const counts = new Map<string, number>();
+  for (const b of items)
+    if (b.mode === "数量") {
+      const k = cardKey(b);
+      counts.set(k, (counts.get(k) ?? 0) + b.remaining);
+    }
+  return counts;
+}
+export function modeError(
+  previous: Item[],
+  next: Item[],
+  undoLimits?: Map<string, number>,
+) {
+  const before = looseTotals(previous);
+  for (const [k, n] of looseTotals(next)) {
+    if (n > Math.max(looseLimit, before.get(k) ?? 0, undoLimits?.get(k) ?? 0))
+      return "同一食品的散装数目合计最多 20 个";
+  }
+  const byId = new Map(previous.map((b) => [b.id, b]));
+  const live = new Map<string, Set<Item["mode"]>>();
+  const group = (b: Item) =>
+    JSON.stringify([categoryOf(b), b.name, b.location]);
+  for (const b of next)
+    if (b.remaining) {
+      const k = group(b),
+        modes = live.get(k) ?? new Set<Item["mode"]>();
+      modes.add(b.mode);
+      live.set(k, modes);
+    }
+  for (const b of next) {
+    const old = byId.get(b.id);
+    if (old && b.mode !== old.mode)
+      return b.name + " 的库存模式已锁定，请删除后重新添加";
+    if (
+      b.mode === "数量" &&
+      (b.pack !== (old?.pack ?? "无包装") ||
+        b.opened_at !== old?.opened_at ||
+        b.open_duration !== old?.open_duration ||
+        b.open_unit !== old?.open_unit)
+    )
+      return "散装数目不支持设置包装或开封期限";
+    if (
+      b.remaining &&
+      (!old?.remaining || group(old) !== group(b)) &&
+      live.get(group(b))!.size > 1
+    )
+      return (
+        b.name +
+        " 在" +
+        b.location +
+        "已有其他库存模式，请沿用原模式或删除原批次后重新添加"
+      );
+  }
+}
 export type Stock = { schema_version: 1; items: Item[] };
 export const schema = z
   .object({
@@ -83,11 +142,12 @@ export const schema = z
         function fail(message: string) {
           c.addIssue({ code: "custom", message });
         }
-        if (
-          b.check_interval &&
-          (b.type !== "无明确日期" || !Number.isFinite(nextCheck(b)))
-        )
-          fail("请检查食品类型和检查周期");
+        if (b.check_interval) {
+          if (b.type !== "无明确日期")
+            fail("只有「无明确日期」的食品可以设置检查周期");
+          else if (!Number.isFinite(checkDate(b, b.check_interval)))
+            fail("下次检查日期超出范围，请缩短检查周期");
+        }
         if (b.mode === "独立包装") {
           if (
             b.pack !== "独立包装" ||
@@ -215,15 +275,20 @@ export function deadline(b: Item) {
   const near = Number.isFinite(end) ? end - window : Infinity;
   return { end, near, after, dateOnly, start };
 }
+// An empty batch retains a valid interval but has no active reminder.
+function checkDate(b: Item, interval: number) {
+  return shift(b.checked_at ?? b.recorded_at, interval, b.check_unit);
+}
 export function nextCheck(b: Item) {
   return b.type === "无明确日期" && b.check_interval && b.remaining
-    ? shift(b.checked_at ?? b.recorded_at, b.check_interval, b.check_unit)
+    ? checkDate(b, b.check_interval)
     : Infinity;
 }
 export function resetCheck(old: Item | undefined, b: Item, at = stamp()) {
   return old &&
     b.type === "无明确日期" &&
     b.check_interval &&
+    b.remaining > 0 &&
     old.remaining !== b.remaining &&
     b.checked_at === old.checked_at
     ? { ...b, checked_at: at }
@@ -293,25 +358,24 @@ export function cards(items: Item[], sealedOnly = false) {
     ];
   });
 }
-export function stats(g: Item[]) {
-  const sum = (k: "remaining" | "total") => g.reduce((n, b) => n + b[k], 0);
-  const n = sum("remaining"),
-    max = sum("total");
-  return {
-    n,
-    max,
-    level: g[0].mode === "数量" ? Math.ceil((n * 3) / max) : g[0].remaining,
-  };
-}
+export const remainingCount = (g: Item[]) =>
+  g.reduce((n, b) => n + b.remaining, 0);
 export function count(g: Item[], value: number) {
-  let delta = value - stats(g).n;
+  const current = remainingCount(g);
+  if (
+    !Number.isInteger(value) ||
+    value < 0 ||
+    value > Math.max(current, looseLimit)
+  )
+    return [];
+  let delta = value - current;
   return g.map((b) => {
-    const change = Math.max(
-      -b.remaining,
-      Math.min(delta, b.total - b.remaining),
-    );
+    const change = Math.max(-b.remaining, delta);
     delta -= change;
-    return { ...b, remaining: b.remaining + change };
+    const remaining = b.remaining + change;
+    return change
+      ? { ...b, remaining, total: Math.max(looseLimit, remaining) }
+      : b;
   });
 }
 export function unopened(b: Item) {
@@ -350,7 +414,7 @@ export function splitRows<T>(list: T[]) {
   return [list.slice(0, half), list.slice(half)];
 }
 export function adjustPacks(g: Item[], delta: number, sealedOnly = false) {
-  if (!Number.isInteger(delta) || delta === 0 || stats(g).n + delta > 20)
+  if (!Number.isInteger(delta) || delta === 0 || remainingCount(g) + delta > 20)
     return [];
   const visible = portions(g, sealedOnly);
   if (delta > 0) {
@@ -404,43 +468,41 @@ export function fresh(name = ""): Item {
 }
 export function demo(): Stock {
   const now = Date.now();
-  const items = [...names, "冷冻牛肉", "冷冻吐司", "牛奶", "生抽"].map(
-    (name, i) => {
-      const b = fresh(name);
-      b.category = categoryOf(b);
-      if ([0, 1, 5, 6, 9, 10, 14].includes(i)) b.location = "冷藏";
-      if ([16, 17].includes(i)) b.location = "冷冻";
-      if ([1, 3].includes(i)) {
-        b.pack = "已开封";
-        b.opened_at = stamp(now - 12 * H);
-      }
-      if ([9, 16, 17, 18, 19].includes(i)) b.pack = "未开封";
-      if ([0, 11, 12, 14].includes(i)) {
-        b.mode = "数量";
-        b.total = 6;
-        b.remaining = 3;
-      } else b.remaining = [3, 2, 1, 1, 3, 2, 1, 3, 2][i] || 3;
-      if (i === 12) {
-        b.total = 2;
-        b.remaining = 1;
-      }
-      if (i === 1) {
-        b.type = "普通";
-        b.unit = "小时";
-        b.produced = stamp(now - 62 * H);
-        b.expires = stamp(now + 10 * H);
-      }
-      if ([0, 2, 18, 19].includes(i)) {
-        b.type = "普通";
-        b.produced = stamp(now - (i === 19 ? 355 : 4) * D, false);
-        b.expires = stamp(
-          now + ([8, 0, -1][i] ?? (i === 19 ? 10 : 30)) * D,
-          false,
-        );
-      }
-      return b;
-    },
-  );
+  const items = [...names, "牛肉", "吐司", "牛奶", "生抽"].map((name, i) => {
+    const b = fresh(name);
+    b.category = categoryOf(b);
+    if ([0, 1, 5, 6, 9, 10, 14].includes(i)) b.location = "冷藏";
+    if ([16, 17].includes(i)) b.location = "冷冻";
+    if ([1, 3].includes(i)) {
+      b.pack = "已开封";
+      b.opened_at = stamp(now - 12 * H);
+    }
+    if ([9, 16, 17, 18, 19].includes(i)) b.pack = "未开封";
+    if ([0, 11, 12, 14].includes(i)) {
+      b.mode = "数量";
+      b.total = looseLimit;
+      b.remaining = 3;
+    } else b.remaining = [3, 2, 1, 1, 3, 2, 1, 3, 2][i] || 3;
+    if (i === 12) {
+      b.total = 2;
+      b.remaining = 1;
+    }
+    if (i === 1) {
+      b.type = "普通";
+      b.unit = "小时";
+      b.produced = stamp(now - 62 * H);
+      b.expires = stamp(now + 10 * H);
+    }
+    if ([0, 2, 18, 19].includes(i)) {
+      b.type = "普通";
+      b.produced = stamp(now - (i === 19 ? 355 : 4) * D, false);
+      b.expires = stamp(
+        now + ([8, 0, -1][i] ?? (i === 19 ? 10 : 30)) * D,
+        false,
+      );
+    }
+    return b;
+  });
   items.splice(1, 0, {
     ...items[0],
     id: crypto.randomUUID(),
@@ -453,6 +515,6 @@ export function demo(): Stock {
   const first = items.splice(0, 10);
   items.unshift(...[0, 5, 1, 6, 2, 7, 3, 8, 4, 9].map((i) => first[i]));
   items.splice(1, 0, secondEgg);
-  items.push({ ...fresh("冷冻西兰花"), location: "冷冻" });
+  items.push({ ...fresh("西兰花"), location: "冷冻" });
   return { schema_version: 1, items };
 }

@@ -1,5 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { resetCheck, demo, schema, Stock, Item } from "./model";
+import { modeError, resetCheck, demo, schema, Stock, Item } from "./model";
 import { useSyncExternalStore } from "react";
 export const desktop = isTauri();
 const name = "inventory.json";
@@ -49,7 +49,10 @@ export function merge(
     if (chosen) items.push(chosen);
   }
   // Separate edits to different batches can jointly exceed the 20-unit cap.
-  if (!schema.safeParse({ schema_version: 1, items }).success) {
+  if (
+    modeError(base, items) ||
+    !schema.safeParse({ schema_version: 1, items }).success
+  ) {
     return { conflict: true, items: prefer === "disk" ? disk : local };
   }
   return { conflict, items };
@@ -111,15 +114,16 @@ export async function sync(prefer?: "local" | "disk") {
       update({ items: unpack(seed).items, ready: true, error: "" });
     } else if (raw !== base) {
       const next = unpack(raw);
+      const before = base ? unpack(base).items : [];
+      const invalid = base && modeError(before, next.items);
+      if (invalid) throw Error(invalid);
       // An agent may have changed a quantity without supplying the check time.
-      const previous = new Map(
-        base ? unpack(base).items.map((b) => [b.id, b]) : [],
-      );
+      const previous = new Map(before.map((b) => [b.id, b]));
       const adjusted = next.items.map((b) => resetCheck(previous.get(b.id), b));
       const needsStamp = adjusted.some((b, i) => b !== next.items[i]);
       next.items = adjusted;
       if (dirty && base) {
-        const m = merge(unpack(base).items, view.items, next.items, prefer);
+        const m = merge(before, view.items, next.items, prefer);
         if (m.conflict && !prefer) {
           update({ conflict: true, error: "" });
           return;

@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   fresh,
+  modeError,
+  modeLabel,
   nextCheck,
   resetCheck,
   worst,
@@ -10,7 +12,8 @@ import {
   cards,
   demo,
   schema,
-  stats,
+  remainingCount,
+  looseTotals,
   count,
   deadline,
   stamp,
@@ -31,7 +34,7 @@ test("22 batches, 20 cards; first expiry first", () => {
   assert.equal(soy.main[0].pack, "已开封");
   assert.equal(soy.reserve?.[0].pack, "未开封");
   assert.equal(cards(items, true).length, 5);
-  assert.deepEqual(stats(g[0]), { n: 8, max: 12, level: 2 });
+  assert.equal(remainingCount(g[0]), 8);
   assert.deepEqual(
     count(g[0], 4).map((b) => b.remaining),
     [0, 4],
@@ -233,4 +236,96 @@ test("只有实际改动余量才刷新检查，保留显式检查时间", () =>
       }).success,
       false,
     );
+});
+test("库存模式锁定，允许删掉旧批次再录入，旧包装数据可读", () => {
+  const b = fresh("牛奶"),
+    loose = { ...b, mode: "数量" as const };
+  assert.equal(modeLabel(loose.mode), "散装数目");
+  assert.match(modeError([b], [loose])!, /锁定/);
+  const other = { ...loose, id: "2" };
+  assert.match(modeError([b], [b, other])!, /其他库存模式/);
+  assert.equal(modeError([b], [other]), undefined);
+  assert.equal(modeError([b], [b, { ...other, location: "冷藏" }]), undefined);
+  assert.equal(
+    modeError([b], [b, { ...b, id: "2", pack: "未开封" }]),
+    undefined,
+  );
+  const old = {
+    ...other,
+    pack: "已开封" as const,
+    opened_at: "2026-12-30T12:00",
+  };
+  assert.match(modeError([], [old])!, /散装数目/);
+  assert.equal(modeError([old], [{ ...old, remaining: 1 }]), undefined);
+  assert.deepEqual(schema.parse({ schema_version: 1, items: [old] }).items, [
+    old,
+  ]);
+});
+test("设置检查周期的苹果可以用完，归零后停止提醒且不伪造检查时间", () => {
+  const apple = {
+    ...fresh("苹果"),
+    check_interval: 3,
+    recorded_at: "2024-01-01T10:00",
+  };
+  for (const checked_at of [undefined, stamp()]) {
+    const b = { ...apple, checked_at };
+    const empty = schema.parse({
+      schema_version: 1,
+      items: [{ ...b, remaining: 0 }],
+    }).items[0];
+    assert.equal(nextCheck(empty), Infinity);
+    assert.equal(state(empty), "");
+    assert.equal(
+      resetCheck(b, empty, "2030-01-01T12:00").checked_at,
+      checked_at,
+    );
+    assert.equal(cards([empty]).length, 0);
+  }
+});
+test("散装按整卡计数，旧总数不限制增加，兼容超额库存并允许撤销", () => {
+  const a = { ...fresh("土豆"), mode: "数量" as const, total: 2, remaining: 2 };
+  const b = { ...a, id: "b", total: 20, remaining: 12 };
+  const full = count([a, b], 20);
+  assert.equal(remainingCount(full), 20);
+  assert.equal(
+    schema.safeParse({ schema_version: 1, items: full }).success,
+    true,
+  );
+  assert.deepEqual(count(full, 21), []);
+  assert.match(modeError(full, [...full, { ...a, id: "third" }])!, /20/);
+  assert.equal(
+    modeError(full, [...full, { ...a, id: "third", location: "冷藏" }]),
+    undefined,
+  );
+  const old = [{ ...a, remaining: 30, total: 30 }];
+  const reduced = count(old, 29);
+  assert.equal(remainingCount(reduced), 29);
+  assert.equal(modeError(old, reduced), undefined);
+  assert.match(modeError(reduced, old)!, /20/);
+  assert.equal(modeError(reduced, old, looseTotals(old)), undefined);
+  assert.equal(remainingCount(count(old, 0)), 0);
+});
+test("演示食品名称统一，储存位置决定分卡", () => {
+  const items = demo().items;
+  assert.ok(items.every((b) => !b.name.startsWith(b.location)));
+  for (const name of ["吐司", "牛肉", "西兰花"]) {
+    const same = items.filter((b) => b.name === name);
+    assert.equal(cards(same).length, 2);
+    assert.ok(same.some((b) => b.location === "冷冻"));
+  }
+  const toast = fresh("吐司");
+  const frozen = { ...fresh("吐司"), location: "冷冻" as const };
+  const sealed = {
+    ...fresh("吐司"),
+    location: "冷冻" as const,
+    pack: "未开封" as const,
+  };
+  const grouped = cards([
+    toast,
+    { ...fresh("吐司"), location: "冷藏" },
+    frozen,
+    sealed,
+  ]);
+  assert.equal(grouped.length, 3);
+  assert.equal(grouped[2].reserve?.[0].id, sealed.id);
 });

@@ -69,6 +69,9 @@ impl Paths {
                 include_str!("storage/guide-v1.md"),
                 include_str!("storage/guide-v2.md"),
                 include_str!("storage/guide-v3.md"),
+                include_str!("storage/guide-v4.md"),
+                include_str!("storage/guide-v5.md"),
+                include_str!("storage/guide-v6.md"),
             ];
             if let Ok(text) = fs::read_to_string(&guide) {
                 // Leave customized guides untouched, including older versions with user edits.
