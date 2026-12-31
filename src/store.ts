@@ -87,6 +87,25 @@ export function change(items: Item[]) {
   update({ items: valid.items });
   void sync();
 }
+export async function clearInventory(expected: Item[]) {
+  while (busy) await new Promise((resolve) => setTimeout(resolve, 40));
+  if (!view.ready || view.error || view.conflict || dirty || !base)
+    throw Error("请先完成库存同步，再重试清空");
+  if (view.items !== expected || !expected.length)
+    throw Error("库存已变更，请重新确认");
+  busy = true;
+  try {
+    // Never merge a bulk deletion into a newer inventory. Desktop save
+    // backs up the exact previous file before replacing it.
+    const data = pack({ schema_version: 1, items: [] });
+    if (!(await write(base, data))) throw Error("库存已变更，请重新确认");
+    base = data;
+    update({ items: [] });
+  } finally {
+    busy = false;
+    void sync();
+  }
+}
 export async function relocate(target: string) {
   while (busy) await new Promise((resolve) => setTimeout(resolve, 40));
   if (dirty) await sync();

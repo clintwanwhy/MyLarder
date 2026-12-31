@@ -170,6 +170,23 @@ fn main() {
         .expect("MyLarder failed");
 }
 #[test]
+fn clearing_stock_requires_a_successful_backup() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let before = r#"{"schema_version":1,"items":[{"id":"original"}]}"#.to_string();
+    let empty = r#"{"schema_version":1,"items":[]}"#.to_string();
+    assert!(save(dir, None, before.clone()).unwrap());
+    let backups = dir.join("backups");
+    fs::write(&backups, "blocked").unwrap();
+    assert!(save(dir, Some(before.clone()), empty.clone()).is_err());
+    assert_eq!(load(dir).unwrap(), Some(before.clone()));
+    fs::remove_file(&backups).unwrap();
+    assert!(save(dir, Some(before.clone()), empty.clone()).unwrap());
+    assert_eq!(load(dir).unwrap(), Some(empty));
+    let saved = fs::read_dir(backups).unwrap().next().unwrap().unwrap();
+    assert_eq!(fs::read_to_string(saved.path()).unwrap(), before);
+}
+#[test]
 fn external_replacement() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();

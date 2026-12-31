@@ -14,9 +14,100 @@ try {
   await page.goto(server.resolvedUrls.local[0]);
   const cards = page.locator("article");
   await cards.first().waitFor();
-  assert.equal(await cards.count(), 18);
   const click = (text) => page.getByText(text, { exact: true }).first().click();
-  await page.locator(".notice").click();
+  assert.equal(await cards.count(), 13);
+  const sample = await page.evaluate(() =>
+    JSON.parse(localStorage.getItem("inventory.json")),
+  );
+  assert.equal(sample.items.length, 21);
+  await click("调味料");
+  await click("未开封");
+  await page.getByLabel("设置").click();
+  await click("清空全部库存");
+  await click("取消");
+  assert.deepEqual(
+    await page.evaluate(() =>
+      JSON.parse(localStorage.getItem("inventory.json")),
+    ),
+    sample,
+  );
+  await click("清空全部库存");
+  await page.evaluate(() => {
+    const data = JSON.parse(localStorage.getItem("inventory.json"));
+    data.items[0].remaining = 0;
+    localStorage.setItem("inventory.json", JSON.stringify(data));
+  });
+  await click("确认清空");
+  await page.getByText(/库存已变更/).waitFor();
+  await page.waitForFunction(
+    () => document.querySelectorAll("article").length === 2,
+  );
+  await page.waitForTimeout(500);
+  await click("清空全部库存");
+  await page.getByText(/将清空全部 21 条/).waitFor();
+  await click("确认清空");
+  await page.getByText("库存已清空。").waitFor();
+  assert.deepEqual(
+    await page.evaluate(() =>
+      JSON.parse(localStorage.getItem("inventory.json")),
+    ),
+    { schema_version: 1, items: [] },
+  );
+  await page.keyboard.press("Escape");
+  await page.getByText("全部食材").waitFor();
+  await page.reload();
+  await page.getByText("这里还没有食品").waitFor();
+  await page.getByLabel("设置").click();
+  assert.ok(await page.getByText("清空全部库存").isDisabled());
+
+  // Exercise scrolling and two-level reserves independently of the first-run sample.
+  await page.evaluate(({ items }) => {
+    const foods = items.filter(
+      (b) => b.category === "食材" && b.name !== "牛奶",
+    );
+    const soy = items.find((b) => b.name === "生抽");
+    const salt = items.find((b) => b.name === "食盐");
+    const reserve = { ...soy, pack: "未开封", opened_at: undefined };
+    const milk = {
+      ...soy,
+      id: "milk",
+      name: "牛奶",
+      category: "食材",
+      location: "冷藏",
+      remaining: 2,
+      unit: "小时",
+      produced: soy.opened_at,
+      expires: soy.expires + "T12:00",
+    };
+    foods.splice(3, 0, milk, {
+      ...milk,
+      id: "reserve",
+      pack: "未开封",
+      remaining: 3,
+      opened_at: undefined,
+    });
+    for (const name of ["西兰花", "柠檬", "胡萝卜", "梨", "草莓"])
+      foods.push({ ...salt, name, id: name, category: "食材" });
+    foods.push(
+      {
+        ...soy,
+        id: "opened",
+        remaining: 1,
+        produced: "2025-01-01",
+        expires: "2099-01-01",
+      },
+      reserve,
+      salt,
+    );
+    localStorage.setItem(
+      "inventory.json",
+      JSON.stringify({ schema_version: 1, items: foods }),
+    );
+  }, sample);
+  await page.reload();
+  await cards.first().waitFor();
+  assert.equal(await cards.count(), 18);
+  await page.getByLabel("关闭检查提醒").click();
   const toastCards = cards.filter({ hasText: "吐司" });
   assert.deepEqual(await toastCards.locator("strong").allTextContents(), [
     "吐司",
@@ -304,7 +395,7 @@ try {
   const egg = cards.first();
   await egg.locator(".gauge").hover();
   const input = egg.locator("input");
-  assert.equal(await input.inputValue(), "8");
+  assert.equal(await input.inputValue(), "10");
   await input.fill("4");
   await input.press("Enter");
   assert.equal(await input.inputValue(), "4");
@@ -388,6 +479,15 @@ try {
   await settings.goto(server.resolvedUrls.local[0]);
   await settings.getByLabel("设置").click();
   await settings.getByText("C:/MyLarder").waitFor();
+  await settings.getByText("复制接入提示词").click();
+  const prompt = await settings.evaluate(() => window.copied);
+  for (const part of [
+    "C:/MyLarder",
+    "AGENT_GUIDE.md",
+    "inventory.json",
+    "只读",
+  ])
+    assert.ok(prompt.includes(part));
   await settings.getByText("更改目录").click();
   await settings.getByText("取消").click();
   await settings.getByText("更改目录").click();
@@ -404,6 +504,17 @@ try {
     await settings.evaluate(() => window.copied),
     "D:/厨房/MyLarder",
   );
+  await settings.getByText("复制接入提示词").click();
+  const updated = prompt.replace("C:/MyLarder", "D:/厨房/MyLarder");
+  assert.equal(await settings.evaluate(() => window.copied), updated);
+  await settings.evaluate(() => {
+    navigator.clipboard.writeText = async () => {
+      throw Error("denied");
+    };
+  });
+  await settings.getByText("复制路径").click();
+  await settings.getByText("复制接入提示词").click();
+  assert.equal(await settings.getByLabel("接入提示词").inputValue(), updated);
   const p = await browser.newPage({ viewport: { width: 1152, height: 740 } });
   p.setDefaultTimeout(3500);
   p.on("pageerror", console.error);

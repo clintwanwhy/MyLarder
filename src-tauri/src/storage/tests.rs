@@ -147,6 +147,22 @@ fn missing_destination_never_reseeds() {
     assert!(!p.home.join(DATA).exists());
 }
 #[test]
+fn upgrades_previous_guide_but_preserves_user_edits() {
+    let (_root, p, _) = setup();
+    let path = p.home.join(GUIDE);
+    let previous = include_str!("guide-v8.md");
+    let edited = format!("{previous}\n个人备注");
+    fs::write(&path, &edited).unwrap();
+    p.read().unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), edited);
+    fs::write(&path, previous).unwrap();
+    Paths::open(p.home).read().unwrap();
+    assert_eq!(
+        fs::read_to_string(path).unwrap(),
+        include_str!("../../../AGENT_GUIDE.md")
+    );
+}
+#[test]
 fn upgrades_bundled_guide_only() {
     let (_root, p, _) = setup();
     fs::write(p.home.join(GUIDE), include_bytes!("guide-v1.md")).unwrap();

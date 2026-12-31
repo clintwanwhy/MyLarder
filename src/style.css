@@ -564,7 +564,21 @@ small {
   border-radius: 12px;
   padding: 12px 14px;
 }
+.directory-links,
+.copy-links {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 16px;
+}
+.copy-links {
+  margin-left: auto;
+}
+.directory textarea {
+  width: 100%;
+}
 .directory .change-dir {
+  font-size: 15px;
+  white-space: nowrap;
   margin: 16px 0;
   gap: 4px;
   color: var(--forest);
@@ -697,6 +711,22 @@ article.inspect,
   padding: 7px 12px;
   border-radius: 10px;
   font-size: 15px;
+}
+.clear-stock {
+  border-top: 1px solid #e8e7dc;
+  padding-top: 18px;
+  margin-top: 24px;
+}
+.clear-stock .delete-batch {
+  gap: 8px;
+  font-size: 15px;
+}
+.clear-stock p {
+  margin: 0;
+}
+.clear-stock .delete-confirm {
+  justify-content: flex-end;
+  gap: 24px;
 }
 .delete-batch,
 .delete-confirm button:last-child {

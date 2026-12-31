@@ -1,7 +1,10 @@
 {
   "name": "mylarder",
   "private": true,
-  "version": "0.2.12",
+  "license": "MIT",
+  "author": "clintwanwhy",
+  "description": "A minimalist, local-first pantry manager built for humans and AI agents.",
+  "version": "0.3.0-beta",
   "type": "module",
   "scripts": {
     "dev": "vite --port 1420 --strictPort",

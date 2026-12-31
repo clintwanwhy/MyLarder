@@ -7,6 +7,22 @@ src-tauri/gen/
 *.exe
 /MyLarder/
 /MyLarder-*.zip
+/release/
+# Local design studies from the first beta
+/docs/broccoli-*.png
+!/docs/broccoli-36.png
+/docs/original-food.png
+/docs/stock-*.png
+/docs/storage-*.png
+/docs/seasonings/*.html
+/docs/seasonings/*.png
+!/docs/seasonings/approved.png
+!/docs/seasonings/curry-approved.png
+!/docs/seasonings/curry-large.png
+!/docs/seasonings/powders-approved.png
+!/docs/seasonings/sauces-approved.png
+!/docs/seasonings/sauces-position.png
+!/docs/seasonings/spices-v5-review.png
 inventory.json
 data-directory.json
 backups/

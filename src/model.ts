@@ -12,10 +12,6 @@ export const places = ["常温", "冷藏", "冷冻"] as const;
 export const packages = ["无包装", "未开封", "已开封"] as const;
 export const types = ["普通", "无明确日期"] as const;
 export const units = ["小时", "天", "月", "年"] as const;
-const demoNames =
-  "鸡蛋 牛奶 吐司 生抽 番茄 牛肉 西兰花 食盐 大蒜 黄油 胡萝卜 苹果 土豆 香蕉 柠檬 洋葱".split(
-    " ",
-  );
 const date = z
   .string()
   .refine(
@@ -463,53 +459,132 @@ export function fresh(name = ""): Item {
   };
 }
 export function demo(): Stock {
+  // Recreate the example pantry relative to first launch, with fresh IDs.
   const now = Date.now();
-  const items = [...demoNames, "牛肉", "吐司", "牛奶", "生抽"].map((name, i) => {
-    const b = fresh(name);
-    b.category = categoryOf(b);
-    if ([0, 1, 5, 6, 9, 10, 14].includes(i)) b.location = "冷藏";
-    if ([16, 17].includes(i)) b.location = "冷冻";
-    if ([1, 3].includes(i)) {
-      b.pack = "已开封";
-      b.opened_at = stamp(now - 12 * H);
-    }
-    if ([9, 16, 17, 18, 19].includes(i)) b.pack = "未开封";
-    if ([0, 11, 12, 14].includes(i)) {
-      b.mode = "数量";
-      b.total = undefined;
-      b.remaining = 3;
-    } else b.remaining = [3, 2, 1, 1, 3, 2, 1, 3, 2][i] || 3;
-    if (i === 12) {
-      b.remaining = 1;
-    }
-    if (i === 1) {
-      b.type = "普通";
-      b.unit = "小时";
-      b.produced = stamp(now - 62 * H);
-      b.expires = stamp(now + 10 * H);
-    }
-    if ([0, 2, 18, 19].includes(i)) {
-      b.type = "普通";
-      b.produced = stamp(now - (i === 19 ? 355 : 4) * D, false);
-      b.expires = stamp(
-        now + ([8, 0, -1][i] ?? (i === 19 ? 10 : 30)) * D,
-        false,
-      );
-    }
-    return b;
+  const day = (offset: number) => {
+    const d = new Date(now);
+    d.setDate(d.getDate() + offset);
+    return stamp(+d, false);
+  };
+  const opened = stamp(now - H);
+  const item = (name: string, fields: Partial<Item>): Item => ({
+    ...fresh(name),
+    category: "食材",
+    ...fields,
   });
-  items.splice(1, 0, {
-    ...items[0],
-    id: crypto.randomUUID(),
-    remaining: 5,
-    expires: stamp(now + 18 * D, false),
+  const expiry = (days: number) => ({
+    type: "普通" as const,
+    produced: day(-3),
+    expires: day(days),
   });
-  const sealed = items.pop()!;
-  const secondEgg = items.splice(1, 1)[0];
-  items.splice(4, 0, sealed);
-  const first = items.splice(0, 10);
-  items.unshift(...[0, 5, 1, 6, 2, 7, 3, 8, 4, 9].map((i) => first[i]));
-  items.splice(1, 0, secondEgg);
-  items.push({ ...fresh("西兰花"), location: "冷冻" });
+  const loose = (remaining: number) => ({
+    mode: "数量" as const,
+    total: undefined,
+    remaining,
+  });
+  const checks = (check_interval: number) => ({
+    check_interval,
+    check_unit: "天" as const,
+  });
+  const seasoning = (
+    name: string,
+    location: Item["location"],
+    months: number,
+    fields: Partial<Item> = {},
+  ) =>
+    item(name, {
+      category: "调味料",
+      location,
+      type: "普通",
+      pack: "未开封",
+      produced: day(-30),
+      duration: months,
+      unit: "月",
+      ...fields,
+    });
+  const openedBottle = { pack: "已开封" as const, opened_at: opened };
+  const items: Item[] = [
+    item("鸡蛋", { location: "冷藏", ...loose(4), ...expiry(15) }),
+    item("鸡蛋", { location: "冷藏", ...loose(6), ...expiry(27) }),
+    item("番茄", { remaining: 2, ...checks(3) }),
+    item("牛奶", {
+      location: "冷藏",
+      mode: "独立包装",
+      pack: "独立包装",
+      total: undefined,
+      remaining: 4,
+      openings: [opened],
+      open_duration: 48,
+      open_unit: "小时",
+      ...expiry(19),
+    }),
+    item("牛肉", {
+      location: "冷冻",
+      pack: "未开封",
+      type: "普通",
+      produced: day(-70),
+      duration: 9,
+      unit: "月",
+    }),
+    item("吐司", { remaining: 1, ...expiry(-4), produced: day(-7) }),
+    item("大蒜", { remaining: 2, ...checks(7) }),
+    item("土豆", { ...loose(3), ...checks(7) }),
+    item("香蕉", {
+      ...loose(3),
+      ...checks(2),
+      recorded_at: stamp(now - 3 * D),
+    }),
+    item("洋葱", checks(3)),
+    item("吐司", {
+      location: "冷冻",
+      pack: "未开封",
+      type: "普通",
+      produced: day(-1),
+      duration: 1,
+      unit: "月",
+      open_duration: 3,
+      open_unit: "天",
+    }),
+    item("苹果", { ...loose(5), ...checks(2) }),
+    item("橙子", { ...loose(5), ...checks(3) }),
+    item("金枪鱼罐头", {
+      mode: "独立包装",
+      pack: "独立包装",
+      total: undefined,
+      remaining: 4,
+      openings: [],
+      open_duration: 48,
+      open_unit: "小时",
+      type: "普通",
+      expires: day(181),
+    }),
+    item("食盐", { category: "调味料", ...checks(30) }),
+    item("生抽", {
+      category: "调味料",
+      ...openedBottle,
+      type: "普通",
+      produced: day(-358),
+      expires: day(7),
+      unit: "年",
+    }),
+    seasoning("山茶油", "常温", 12, {
+      ...openedBottle,
+      remaining: 1,
+      open_duration: 6,
+      open_unit: "月",
+    }),
+    seasoning("黄油", "冷藏", 6),
+    seasoning("番茄酱", "冷藏", 6, {
+      ...openedBottle,
+      open_duration: 30,
+      open_unit: "天",
+    }),
+    seasoning("蚝油", "冷藏", 6, {
+      ...openedBottle,
+      open_duration: 3,
+      open_unit: "月",
+    }),
+    seasoning("橄榄油", "常温", 18),
+  ];
   return { schema_version: 1, items };
 }

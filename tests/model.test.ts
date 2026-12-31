@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   fresh,
+  type Item,
   modeError,
   modeLabel,
   nextCheck,
@@ -23,24 +24,36 @@ import {
   D,
   due,
 } from "../src/model";
-test("22 batches, 20 cards; first expiry first", () => {
+test("first launch has 21 active batches, 20 cards and relative dates", () => {
   const items = schema.parse(demo()).items;
+  assert.equal(items.length, 21);
+  assert.ok(items.every((b) => b.remaining > 0 && !b.note));
+  assert.equal(state(items.find((b) => b.name === "生抽")!), "soon");
+  assert.equal(state(items.find((b) => b.name === "香蕉")!), "inspect");
+  assert.equal(
+    state(items.find((b) => b.name === "吐司" && b.location === "常温")!),
+    "expired",
+  );
   const g = groups(items);
-  assert.equal(g.length, 21);
+  assert.equal(g.length, 20);
   assert.equal(cards(items).length, 20);
-  const soy = cards([...items].reverse()).find(
-    (c) => c.main[0].name === "生抽",
-  )!;
-  assert.equal(soy.main[0].pack, "已开封");
-  assert.equal(soy.reserve?.[0].pack, "未开封");
-  assert.equal(cards(items, true).length, 5);
-  assert.equal(remainingCount(g[0]), 8);
+  assert.equal(cards(items, true).length, 6);
+  assert.equal(remainingCount(g[0]), 10);
   assert.deepEqual(
     count(g[0], 4).map((b) => b.remaining),
     [0, 4],
   );
-  assert.equal(g.filter((b) => b[0].name === "生抽").length, 2);
-  assert.equal(g.filter((b) => b[0].pack === "未开封").length, 5);
+});
+test("sealed reserve stays below the opened batch regardless of order", () => {
+  const items: Item[] = [
+    { ...fresh("生抽"), pack: "未开封" },
+    { ...fresh("生抽"), pack: "已开封", opened_at: stamp() },
+  ];
+  const soy = cards(items).find((c) => c.main[0].name === "生抽")!;
+  assert.equal(soy.main[0].pack, "已开封");
+  assert.equal(soy.reserve?.[0].pack, "未开封");
+  assert.equal(cards(items, true).length, 1);
+  assert.equal(groups(items).length, 2);
 });
 test("legacy categories, overrides and separate inventory", () => {
   const soy = fresh("生抽");
@@ -303,11 +316,9 @@ test("散装单行等距，超过十个统一隐藏左侧，旧上限不再限�
 test("演示食品名称统一，储存位置决定分卡", () => {
   const items = demo().items;
   assert.ok(items.every((b) => !b.name.startsWith(b.location)));
-  for (const name of ["吐司", "牛肉", "西兰花"]) {
-    const same = items.filter((b) => b.name === name);
-    assert.equal(cards(same).length, 2);
-    assert.ok(same.some((b) => b.location === "冷冻"));
-  }
+  const same = items.filter((b) => b.name === "吐司");
+  assert.equal(cards(same).length, 2);
+  assert.ok(same.some((b) => b.location === "冷冻"));
   const toast = fresh("吐司");
   const frozen = { ...fresh("吐司"), location: "冷冻" as const };
   const sealed = {
