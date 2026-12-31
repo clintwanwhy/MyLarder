@@ -15,12 +15,79 @@ fn setup() -> (tempfile::TempDir, Paths, PathBuf) {
     (root, Paths::open(home), target)
 }
 #[test]
+fn gallery_updates_and_moves_without_touching_inventory() {
+    let (_root, mut p, target) = setup();
+    let dir = p.dir.join(gallery::DIR);
+    #[cfg(feature = "custom-protocol")]
+    let context: tauri::Context<tauri::Wry> = tauri::generate_context!();
+    p.seed_gallery(|file| {
+        #[cfg(feature = "custom-protocol")]
+        {
+            Ok(context
+                .assets()
+                .get(&format!("/illustrations/{file}").into())
+                .unwrap()
+                .into_owned())
+        }
+        #[cfg(not(feature = "custom-protocol"))]
+        {
+            fs::read(Path::new("../public/illustrations").join(file)).map_err(err)
+        }
+    })
+    .unwrap();
+    let bundled: std::collections::HashMap<String, serde_json::Value> =
+        serde_json::from_str(include_str!("../../../public/illustrations/index.json")).unwrap();
+    for row in bundled.values() {
+        assert!(dir.join(row["file"].as_str().unwrap()).is_file());
+    }
+    assert!(p.relocate(&dir, STOCK).is_err());
+    let check = |file: &str, stamp: &str| {
+        gallery::changes(&p.dir, [(file.to_owned(), stamp.to_owned())].into())
+    };
+    assert!(check("../milk.webp", "").is_err());
+    let file = "milk.webp";
+    let first = check(file, "").unwrap();
+    let stamp = first[file][0].as_str().unwrap();
+    assert_eq!(check(file, stamp).unwrap(), serde_json::json!({}));
+    fs::write(dir.join(file), b"RIFF").unwrap();
+    assert_eq!(check(file, stamp).unwrap(), serde_json::json!({}));
+    fs::copy(dir.join("apple.webp"), dir.join(file)).unwrap();
+    let second = check(file, stamp).unwrap();
+    assert_ne!(first[file][1], second[file][1]);
+    assert_eq!(
+        second[file][1],
+        check("apple.webp", "").unwrap()["apple.webp"][1]
+    );
+    fs::remove_file(dir.join("salt.webp")).unwrap();
+    assert_eq!(
+        check("salt.webp", "old").unwrap()["salt.webp"],
+        serde_json::json!(["", null])
+    );
+    let index = r#"{"牛奶":{"file":"milk.webp","aliases":["鲜奶"]}}"#;
+    fs::write(dir.join("index.json"), index).unwrap();
+    assert_eq!(check("index.json", "").unwrap()["index.json"][1], index);
+    assert_eq!(p.read().unwrap().unwrap(), STOCK);
+    assert!(p.relocate(&target, STOCK).unwrap());
+    assert!(!dir.exists());
+    let reopened = Paths::open(p.home);
+    reopened
+        .seed_gallery(|_| panic!("must not overwrite user gallery"))
+        .unwrap();
+    let dir = target.join(gallery::DIR);
+    assert_eq!(fs::read_to_string(dir.join("index.json")).unwrap(), index);
+    assert!(!dir.join("salt.webp").exists());
+    assert_eq!(
+        fs::read(dir.join(file)).unwrap(),
+        fs::read(dir.join("apple.webp")).unwrap()
+    );
+}
+#[test]
 fn round_trip() {
     let (_root, mut p, target) = setup();
     let home = p.home.clone();
     assert!(p.relocate(&target, STOCK).unwrap());
     assert!(home.join("other.txt").exists());
-    for name in [DATA, GUIDE, BACKUPS] {
+    for name in [DATA, GUIDE, BACKUPS, gallery::DIR] {
         assert!(!home.join(name).exists())
     }
     let mut p = Paths::open(home.clone());
@@ -47,7 +114,7 @@ fn conflicts() {
     let (_root, mut p, target) = setup();
     assert!(p.relocate(&target, "stale").is_err());
     assert!(p.relocate(&p.home.join("backups/旧版"), STOCK).is_err());
-    for name in [DATA, GUIDE, BACKUPS] {
+    for name in [DATA, GUIDE, BACKUPS, gallery::DIR] {
         let dst = target.join(format!("conflict-{name}"));
         fs::create_dir(&dst).unwrap();
         fs::write(dst.join(name), "existing").unwrap();

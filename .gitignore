@@ -8,6 +8,7 @@ src-tauri/gen/
 /MyLarder/
 /MyLarder-*.zip
 inventory.json
+data-directory.json
 backups/
 .env
 .env.*

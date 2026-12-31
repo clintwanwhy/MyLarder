@@ -13,7 +13,7 @@ import {
   demo,
   schema,
   remainingCount,
-  looseTotals,
+  stockLine,
   count,
   deadline,
   stamp,
@@ -282,28 +282,23 @@ test("设置检查周期的苹果可以用完，归零后停止提醒且不伪�
     assert.equal(cards([empty]).length, 0);
   }
 });
-test("散装按整卡计数，旧总数不限制增加，兼容超额库存并允许撤销", () => {
+test("散装单行等距，超过十个统一隐藏左侧，旧上限不再限制增减", () => {
   const a = { ...fresh("土豆"), mode: "数量" as const, total: 2, remaining: 2 };
   const b = { ...a, id: "b", total: 20, remaining: 12 };
-  const full = count([a, b], 20);
-  assert.equal(remainingCount(full), 20);
-  assert.equal(
-    schema.safeParse({ schema_version: 1, items: full }).success,
-    true,
-  );
-  assert.deepEqual(count(full, 21), []);
-  assert.match(modeError(full, [...full, { ...a, id: "third" }])!, /20/);
-  assert.equal(
-    modeError(full, [...full, { ...a, id: "third", location: "冷藏" }]),
-    undefined,
-  );
-  const old = [{ ...a, remaining: 30, total: 30 }];
-  const reduced = count(old, 29);
-  assert.equal(remainingCount(reduced), 29);
-  assert.equal(modeError(old, reduced), undefined);
-  assert.match(modeError(reduced, old)!, /20/);
-  assert.equal(modeError(reduced, old, looseTotals(old)), undefined);
-  assert.equal(remainingCount(count(old, 0)), 0);
+  for (const n of [1, 9, 10, 11, 20, 21, 30, 1000000]) {
+    const updated = count([a, b], n);
+    assert.equal(
+      schema.safeParse({ schema_version: 1, items: updated }).success,
+      true,
+    );
+    assert.equal(modeError([a, b], updated), undefined);
+    const line = stockLine(updated);
+    assert.equal(line.n, n);
+    assert.equal(line.shown.length, n > 10 ? 9 : n);
+    assert.equal(line.hidden.length > 0, n > 10);
+  }
+  assert.deepEqual(count([a, b], -1), []);
+  assert.deepEqual(count([a, b], 1.5), []);
 });
 test("演示食品名称统一，储存位置决定分卡", () => {
   const items = demo().items;

@@ -48,7 +48,7 @@ export function merge(
     }
     if (chosen) items.push(chosen);
   }
-  // Separate edits to different batches can jointly exceed the 20-unit cap.
+  // Validate the combined result of concurrent edits.
   if (
     modeError(base, items) ||
     !schema.safeParse({ schema_version: 1, items }).success

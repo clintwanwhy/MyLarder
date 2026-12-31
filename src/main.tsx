@@ -13,13 +13,11 @@ import {
   Check,
   FolderOpen,
   ChevronRight,
-  PackageOpen,
 } from "lucide-react";
 import {
   Item,
   modeLabel,
   modeError,
-  names,
   places,
   categories,
   categoryOf,
@@ -35,10 +33,8 @@ import {
   openOne,
   unopened,
   worst,
-  splitRows,
+  stockLine,
   remainingCount,
-  looseLimit,
-  looseTotals,
   deadline,
   nextCheck,
   resetCheck,
@@ -51,26 +47,10 @@ import {
   display,
 } from "./model";
 import { useStore, change, desktop, sync, relocate } from "./store";
+import { Gallery, Art, useGalleryNames } from "./gallery";
 import "./style.css";
 type Edit = { item: Item; initial?: Item };
 const labels = ["低", "中", "高"];
-function Art({ name }: { name: string }) {
-  const i = names.findIndex((n) => name.includes(n));
-  return i < 0 ? (
-    <div className="fallback">
-      <PackageOpen size={64} strokeWidth={1.2} />
-    </div>
-  ) : (
-    <div
-      className="art"
-      data-food={names[i]}
-      style={{
-        backgroundPosition:
-          ((i % 4) * 100) / 3 + "% " + (Math.floor(i / 4) * 100) / 3 + "%",
-      }}
-    />
-  );
-}
 function SaltShaker() {
   return (
     <svg
@@ -140,23 +120,26 @@ function Open() {
     </svg>
   );
 }
-function Dots({ units, loose = false }: { units: Item[]; loose?: boolean }) {
-  const mixed = new Set(units.map((u) => state(u))).size > 1;
+function Dots({ rows, loose }: { rows: Item[]; loose: boolean }) {
+  const { shown, hidden } = stockLine(rows);
+  const mixed = new Set(rows.map((b) => state(b))).size > 1;
   return (
-    <div className="dots" aria-hidden="true">
-      {splitRows(units).map((row, i) => (
-        <div className="dot-row" key={i}>
-          {row.map((u, j) => (
-            <i
-              key={j}
-              className={[
-                "dot",
-                !loose && u.opened_at ? "ring" : "",
-                mixed ? state(u) : "",
-              ].join(" ")}
-            />
-          ))}
-        </div>
+    <div className="dot-row" aria-hidden="true">
+      {hidden.length > 0 && (
+        <span className={"trail " + worst(hidden)}>
+          <i />
+          <i />
+        </span>
+      )}
+      {shown.map((u, j) => (
+        <i
+          key={j}
+          className={[
+            "dot",
+            !loose && u.opened_at ? "ring" : "",
+            mixed ? state(u) : "",
+          ].join(" ")}
+        />
       ))}
     </div>
   );
@@ -211,19 +194,27 @@ function Card({
         <Art name={b.name} />
         <strong>{b.name}</strong>
       </button>
-      <Gauge g={g} filtered={filtered} edit={edit} apply={apply} />
+      <Gauge
+        g={g}
+        rows={visible}
+        filtered={filtered}
+        edit={edit}
+        apply={apply}
+      />
       {reserve && <Gauge g={reserve} extra edit={edit} apply={apply} />}
     </article>
   );
 }
 function Gauge({
   g,
+  rows = g,
   extra = false,
   filtered = false,
   edit,
   apply,
 }: {
   g: Item[];
+  rows?: Item[];
   extra?: boolean;
   filtered?: boolean;
   edit: (b: Item) => void;
@@ -233,18 +224,11 @@ function Gauge({
     packed = b.mode === "独立包装",
     numeric = b.mode === "数量",
     sealed = b.pack === "未开封";
-  const total = remainingCount(g);
-  const units = packed
-    ? portions(g, filtered)
-    : numeric && total <= looseLimit
-      ? g.flatMap((item) => Array<Item>(item.remaining).fill(item))
-      : [];
-  const n = packed ? units.length : total;
-  const max = packed ? 20 - total + n : Math.max(n, looseLimit);
+  const n = remainingCount(rows);
   const hover = packed || numeric;
   const before = useRef<Item[] | undefined>(undefined);
   const set = (v: number) => {
-    if (!Number.isInteger(v) || v < 0 || v > max || v === n) return;
+    if (!Number.isSafeInteger(v) || v < 0 || v === n) return;
     apply(packed ? adjustPacks(g, v - n, filtered) : count(g, v));
   };
   return (
@@ -259,11 +243,7 @@ function Gauge({
     >
       <div className="bars">
         {hover ? (
-          numeric && n > looseLimit ? (
-            <span className="legacy-count">{n}</span>
-          ) : (
-            <Dots units={units} loose={numeric} />
-          )
+          <Dots rows={rows} loose={numeric} />
         ) : sealed ? (
           <button
             className="sealed-bar"
@@ -294,12 +274,17 @@ function Gauge({
         )}
       </div>
       {hover && (
-        <div className="counter">
+        <div className={n >= 1000 ? "counter wide" : "counter"}>
           <button aria-label="减少" onClick={() => set(n - 1)}>
             <Minus />
           </button>
           <input
             aria-label="剩余数量"
+            style={
+              n >= 1000
+                ? { fontSize: `min(9cqw,${82 / String(n).length}cqw)` }
+                : undefined
+            }
             key={n}
             defaultValue={n}
             inputMode="numeric"
@@ -315,7 +300,7 @@ function Gauge({
           />
           <button
             aria-label="增加"
-            disabled={n === max}
+            disabled={!Number.isSafeInteger(n + 1)}
             onClick={() => set(n + 1)}
           >
             <Plus />
@@ -366,6 +351,7 @@ function Panel({
   remove: () => void;
   select: (b: Item) => void;
 }) {
+  const names = useGalleryNames();
   const locationChosen = useRef(preferLocation);
   const [deleting, confirmDelete] = useState(false);
   const [b, set] = useState(edit.item),
@@ -378,17 +364,11 @@ function Panel({
   const packed = b.mode === "独立包装";
   const opened = b.openings ?? [];
   const others = items.filter((i) => i.id !== b.id && key(i) === key(b));
-  const capacity = Math.max(
-    b.mode === "数量" && edit.initial && key(edit.initial) === key(b)
-      ? edit.initial.remaining
-      : 0,
-    20 - remainingCount(others),
-  );
   const originalCount = useRef<Item | null>(null);
   const changeRemaining = (n: number) => {
-    if (!Number.isInteger(n) || n < 0 || n > capacity) return;
+    if (!Number.isSafeInteger(n) || n < 0) return;
     if (!packed) {
-      patch({ remaining: n, total: Math.max(looseLimit, n) });
+      patch({ remaining: n, total: undefined });
       return;
     }
     const base = originalCount.current ?? b;
@@ -565,7 +545,7 @@ function Panel({
                 expires: undefined,
                 remaining: prev.mode === "余量" ? 3 : 1,
                 openings: prev.mode === "独立包装" ? [] : undefined,
-                total: prev.mode === "余量" ? 3 : 20,
+                total: prev.mode === "余量" ? 3 : undefined,
                 type: prev.type,
                 duration: prev.duration,
                 unit: prev.unit,
@@ -626,7 +606,7 @@ function Panel({
               const independent = mode === "独立包装";
               patch({
                 mode,
-                total: mode === "余量" ? 3 : 20,
+                total: mode === "余量" ? 3 : undefined,
                 remaining: mode === "余量" ? 3 : 1,
                 pack: independent ? "独立包装" : "无包装",
                 opened_at: undefined,
@@ -659,7 +639,6 @@ function Panel({
               }}
               type="number"
               min={0}
-              max={Math.max(capacity, 0)}
               value={b.remaining || ""}
               onChange={(e) => {
                 if (e.target.value === "") {
@@ -667,21 +646,15 @@ function Panel({
                   return;
                 }
                 const n = +e.target.value;
-                if (n > capacity) {
-                  warn(
-                    packed
-                      ? "同一食品最多 20 份"
-                      : capacity > 20
-                        ? "旧库存超过 20 个，只能减少"
-                        : `同一食品合计最多 20 个，本批最多可填 ${capacity} 个`,
-                  );
+                if (!Number.isSafeInteger(n) || n < 0) {
+                  warn("请输入有效的非负整数");
                   return;
                 }
                 changeRemaining(n);
               }}
             />
             <button
-              disabled={b.remaining >= capacity}
+              disabled={!Number.isSafeInteger(b.remaining + 1)}
               onClick={() => changeRemaining(b.remaining + 1)}
             >
               ＋
@@ -1054,7 +1027,7 @@ function Preferences({
               <h3>迁移到</h3>
               <div className="path">{target}</div>
               <p>
-                将移动库存、智能体说明和全部备份。请先暂停外部智能体写入，迁移后更新其访问路径。
+                将移动库存、插画图库、智能体说明和全部备份。请先暂停外部智能体写入，迁移后更新其访问路径。
               </p>
               <div className="actions">
                 <button disabled={moving} onClick={() => choose("")}>
@@ -1108,7 +1081,6 @@ function App() {
   const [undo, restore] = useState<{
     old: Item[];
     next: Item[];
-    limits: Map<string, number>;
     name: string;
   } | null>(null);
   const [now, tick] = useState(Date.now()),
@@ -1204,7 +1176,7 @@ function App() {
       notify(check.error.issues[0].message);
       return;
     }
-    const issue = modeError(items, next, undoing ? undo?.limits : undefined);
+    const issue = modeError(items, next);
     if (issue) {
       notify(issue);
       return;
@@ -1220,7 +1192,6 @@ function App() {
       restore({
         old: before ?? items.filter((i) => changes.some((c) => c.id === i.id)),
         next: changes,
-        limits: looseTotals(items),
         name: changes[0].name,
       });
     change(next);
@@ -1286,7 +1257,7 @@ function App() {
       <nav>
         {(["全部", ...places] as const).map((p) => (
           <button key={p} aria-pressed={place === p} onClick={() => filter(p)}>
-            {p}
+            {p === "全部" ? "全部" + category : p}
           </button>
         ))}
         <button
@@ -1464,4 +1435,8 @@ function App() {
     </main>
   );
 }
-createRoot(document.getElementById("root")!).render(<App />);
+createRoot(document.getElementById("root")!).render(
+  <Gallery>
+    <App />
+  </Gallery>,
+);

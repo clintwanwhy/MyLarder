@@ -15,6 +15,7 @@ use windows::Win32::{
     UI::Shell::*,
 };
 
+pub mod gallery;
 #[cfg(test)]
 mod tests;
 const DATA: &str = "inventory.json";
@@ -26,6 +27,7 @@ pub struct Paths {
     home: PathBuf,
     pub dir: PathBuf,
     guide_checked: AtomicBool,
+    gallery_ready: AtomicBool,
 }
 
 impl Paths {
@@ -43,6 +45,7 @@ impl Paths {
             home,
             dir,
             guide_checked: AtomicBool::new(false),
+            gallery_ready: AtomicBool::new(false),
         }
     }
     pub fn read(&self) -> ResultS<Option<String>> {
@@ -72,6 +75,7 @@ impl Paths {
                 include_str!("storage/guide-v4.md"),
                 include_str!("storage/guide-v5.md"),
                 include_str!("storage/guide-v6.md"),
+                include_str!("storage/guide-v7.md"),
             ];
             if let Ok(text) = fs::read_to_string(&guide) {
                 // Leave customized guides untouched, including older versions with user edits.
@@ -95,12 +99,19 @@ impl Paths {
         if dest == source {
             return Ok(true);
         }
-        if dest.starts_with(source.join(BACKUPS))
-            || dest.starts_with(fs::canonicalize(&self.home).map_err(err)?.join("EBWebView"))
-        {
-            return Err("请在备份和浏览器缓存之外选择独立目录".into());
+        let protected = [
+            source.join(BACKUPS),
+            source.join(gallery::DIR),
+            fs::canonicalize(&self.home).map_err(err)?.join("EBWebView"),
+        ];
+        if dest.ancestors().any(|p| {
+            protected
+                .iter()
+                .any(|dir| p.as_os_str().eq_ignore_ascii_case(dir.as_os_str()))
+        }) {
+            return Err("请在图库、备份和浏览器缓存之外选择独立目录".into());
         }
-        for name in [DATA, GUIDE, BACKUPS] {
+        for name in [DATA, GUIDE, BACKUPS, gallery::DIR] {
             match fs::symlink_metadata(dest.join(name)) {
                 Ok(_) => return Err(format!("目标中已有 {name}，请另选文件夹，未覆盖任何数据")),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -109,8 +120,10 @@ impl Paths {
         }
         let mut entries = vec![];
         let mut dirs = vec![];
-        if source.join(BACKUPS).try_exists().map_err(err)? {
-            collect(&source, Path::new(BACKUPS), &mut dirs, &mut entries)?;
+        for folder in [BACKUPS, gallery::DIR] {
+            if source.join(folder).try_exists().map_err(err)? {
+                collect(&source, Path::new(folder), &mut dirs, &mut entries)?;
+            }
         }
         entries.push(GUIDE.into());
         entries.push(DATA.into());
@@ -199,7 +212,7 @@ fn collect(
     files: &mut Vec<PathBuf>,
 ) -> ResultS<()> {
     if !regular(&base.join(rel))?.is_dir() {
-        return Err("备份目录无效".into());
+        return Err("迁移目录无效".into());
     }
     dirs.push(rel.to_owned());
     for entry in fs::read_dir(base.join(rel)).map_err(err)? {

@@ -201,21 +201,24 @@ article.expired {
   text-overflow: ellipsis;
   line-height: 1.4;
 }
-.art,
-.fallback {
+.art {
   width: min(92cqw, 63cqh);
   aspect-ratio: 1;
-  background: url("/food.png") no-repeat;
-  background-size: 400% 400%;
   pointer-events: none;
   flex-shrink: 0;
-}
-.fallback {
   display: grid;
   place-items: center;
-  background: none;
   color: #96a480;
-  font-size: 2em;
+}
+.art img {
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: contain;
+  scale: var(--scale);
+  rotate: var(--rotation, 0deg);
+}
+.face .art img {
+  translate: 0 var(--offset);
 }
 .marks {
   position: absolute;
@@ -232,12 +235,6 @@ article.expired {
   height: auto;
   display: block;
   stroke-width: 1.75;
-}
-.face .art[data-food="牛肉"] {
-  translate: 0 6%;
-}
-.face .art[data-food="黄油"] {
-  translate: 0 8%;
 }
 .gauge {
   height: 14%;
@@ -269,6 +266,10 @@ article:has(.reserve) > .gauge {
 article > .gauge.reserve {
   margin-bottom: 1cqh;
 }
+.gauge.reserve .sealed-bar::after {
+  /* Keep the two button hit areas separate. */
+  transform: translateY(-1.15cqh);
+}
 .gauge.reserve.soon {
   --secondary: #c36c13;
 }
@@ -294,14 +295,27 @@ article > .gauge.reserve {
   width: 50%;
   left: 25%;
 }
-.dots {
-  display: grid;
-  gap: clamp(2px, 1.5cqh, 5px);
-  justify-items: center;
-}
-.dot-row {
+.dot-row,
+.trail {
   display: flex;
-  gap: clamp(1px, calc(10cqw - 12px), 4px);
+  align-items: center;
+  gap: clamp(1px, calc(9.4cqw - 11.5px), 4px);
+}
+.trail {
+  color: var(--secondary, #207328);
+}
+.trail i {
+  background: currentColor;
+  border-radius: 50%;
+  width: 4px;
+  height: 4px;
+}
+.trail i + i {
+  width: 8px;
+  height: 8px;
+}
+.loose .trail i {
+  border-radius: 25%;
 }
 .dot {
   display: inline-block;
@@ -312,9 +326,7 @@ article > .gauge.reserve {
   color: #207328;
   background: currentColor;
 }
-.dot-row:has(:nth-child(10)) .dot:nth-child(6) {
-  margin-left: 4px;
-}
+
 .loose .dot {
   width: 11px;
   height: 11px;
@@ -324,20 +336,10 @@ article > .gauge.reserve {
 .loose .dot:not(.soon, .expired, .inspect) {
   color: var(--secondary, #207328);
 }
-.loose .dot-row:has(:nth-child(10)) .dot:nth-child(6) {
-  margin-left: 4.5px;
-}
-
-.legacy-count {
-  color: var(--secondary, #207328);
-  font-variant-numeric: tabular-nums;
-}
 article:has(.reserve) .loose {
   min-height: 0;
 }
-article:has(.reserve) .loose .dots {
-  gap: 1px;
-}
+
 article:has(.reserve) .loose .dot {
   width: min(11px, 3.6cqh);
   height: min(11px, 3.6cqh);
@@ -347,10 +349,12 @@ article:has(.reserve) .loose .dot {
   border: 3px solid currentColor;
   background: transparent;
 }
-.dot.soon {
+.dot.soon,
+.trail.soon {
   color: #c36c13;
 }
-.dot.expired {
+.dot.expired,
+.trail.expired {
   color: #b84237;
 }
 article:has(.reserve) .counter {
@@ -453,8 +457,7 @@ aside {
     opacity: 0.4;
   }
 }
-aside .art,
-aside .fallback {
+aside .art {
   width: min(14vh, 128px);
   margin: auto;
 }
@@ -675,7 +678,8 @@ article.inspect,
 .gauge.reserve.inspect {
   --secondary: #4786af;
 }
-.dot.inspect {
+.dot.inspect,
+.trail.inspect {
   color: #4786af;
 }
 .check-row {
@@ -711,4 +715,14 @@ article.inspect,
 }
 .delete-confirm button {
   flex-shrink: 0;
+}
+.individual .counter.wide {
+  width: 100%;
+  left: 0;
+}
+.counter.wide button {
+  width: 14%;
+}
+.counter.wide input {
+  width: 72%;
 }

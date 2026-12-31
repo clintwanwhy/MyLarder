@@ -1,0 +1,158 @@
+{
+  "鸡蛋": {
+    "file": "egg.webp"
+  },
+  "牛奶": {
+    "file": "milk.webp"
+  },
+  "吐司": {
+    "file": "toast.webp"
+  },
+  "生抽": {
+    "file": "soy-sauce.webp"
+  },
+  "番茄": {
+    "file": "tomato.webp",
+    "aliases": [
+      "西红柿"
+    ],
+    "scale": 0.95,
+    "offsetY": 5.5
+  },
+  "牛肉": {
+    "file": "beef.webp",
+    "offsetY": 6
+  },
+  "西兰花": {
+    "file": "broccoli.webp",
+    "aliases": [
+      "青花菜"
+    ],
+    "rotation": 36,
+    "offsetY": 3.5
+  },
+  "食盐": {
+    "file": "salt.webp",
+    "aliases": [
+      "盐"
+    ]
+  },
+  "大蒜": {
+    "file": "garlic.webp"
+  },
+  "黄油": {
+    "file": "butter.webp",
+    "offsetY": 8
+  },
+  "胡萝卜": {
+    "file": "carrot.webp",
+    "scale": 0.91,
+    "offsetY": 7
+  },
+  "苹果": {
+    "file": "apple.webp",
+    "scale": 0.935,
+    "offsetY": 6.5
+  },
+  "土豆": {
+    "file": "potato.webp",
+    "aliases": [
+      "马铃薯"
+    ]
+  },
+  "香蕉": {
+    "file": "banana.webp",
+    "scale": 0.93,
+    "offsetY": 6.5
+  },
+  "柠檬": {
+    "file": "lemon.webp",
+    "scale": 0.95,
+    "offsetY": 6
+  },
+  "洋葱": {
+    "file": "onion.webp"
+  },
+  "陈醋": {
+    "file": "aged-vinegar.webp"
+  },
+  "山茶油": {
+    "file": "camellia-oil.webp"
+  },
+  "橄榄油": {
+    "file": "olive-oil.webp"
+  },
+  "蚝油": {
+    "file": "oyster-sauce.webp"
+  },
+  "料酒": {
+    "file": "cooking-wine.webp"
+  },
+  "欧芹碎": {
+    "file": "parsley-flakes.webp",
+    "offsetY": 3
+  },
+  "辣椒粉": {
+    "file": "chili-powder.webp",
+    "offsetY": 3
+  },
+  "孜然粉": {
+    "file": "ground-cumin.webp",
+    "offsetY": 3
+  },
+  "黑胡椒粉": {
+    "file": "black-pepper.webp",
+    "offsetY": 3
+  },
+  "白胡椒粉": {
+    "file": "white-pepper.webp",
+    "offsetY": 3
+  },
+  "生姜粉": {
+    "file": "ground-ginger.webp",
+    "offsetY": 3
+  },
+  "鸡精": {
+    "file": "chicken-bouillon.webp",
+    "offsetY": 3
+  },
+  "白砂糖": {
+    "file": "granulated-sugar.webp",
+    "offsetY": 3
+  },
+  "玉米淀粉": {
+    "file": "cornstarch.webp",
+    "offsetY": 3
+  },
+  "芝麻": {
+    "file": "sesame.webp",
+    "offsetY": 3
+  },
+  "奶油意面酱": {
+    "file": "cream-pasta-sauce.webp"
+  },
+  "番茄意面酱": {
+    "file": "tomato-pasta-sauce.webp"
+  },
+  "番茄酱": {
+    "file": "ketchup.webp",
+    "offsetY": 3
+  },
+  "芥末蛋黄酱": {
+    "file": "wasabi-mayo.webp",
+    "offsetY": 3
+  },
+  "黄芥末酱": {
+    "file": "yellow-mustard.webp",
+    "offsetY": 3.5
+  },
+  "咖喱粉": {
+    "file": "curry-powder.webp"
+  },
+  "咖喱块": {
+    "file": "curry-roux.webp"
+  },
+  "黑胡椒酱": {
+    "file": "black-pepper-sauce.webp"
+  }
+}

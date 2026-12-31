@@ -45,6 +45,26 @@ try {
     [1152, 740],
   ]) {
     await layout.setViewportSize({ width, height });
+    for (const label of ["全部食材", "全部调味料"]) {
+      const tabs = layout.locator("nav button");
+      assert.equal(await tabs.first().textContent(), label);
+      assert.ok(
+        await tabs.evaluateAll((buttons) =>
+          buttons.every((b, i) => {
+            const range = document.createRange();
+            range.selectNodeContents(b.lastChild);
+            const rect = b.getBoundingClientRect();
+            return (
+              range.getClientRects().length === 1 &&
+              range.getBoundingClientRect().right <= rect.right + 1 &&
+              rect.right <= window.innerWidth &&
+              (!i || rect.left >= buttons[i - 1].getBoundingClientRect().right)
+            );
+          }),
+        ),
+      );
+      await layout.locator("nav").getByText("调味料", { exact: true }).click();
+    }
     const thermometer = await milkCard.locator(".storage-mark").boundingBox();
     const opened = await milkCard.locator(".open").boundingBox();
     assert.equal(thermometer.y, opened.y);
@@ -53,6 +73,17 @@ try {
     const bottom = milkCard.locator(".reserve .sealed-bar");
     const a = await top.boundingBox();
     const b = await bottom.boundingBox();
+    const bar = await bottom.evaluate((button) => {
+      const style = getComputedStyle(button, "::after");
+      return {
+        shift: new DOMMatrix(style.transform).m42,
+        height: parseFloat(style.height),
+      };
+    });
+    assert.ok(
+      bar.shift < 0 && (b.height - bar.height) / 2 + bar.shift > 0,
+      `未开封长条应上移并留在自己的点击区域内（${width} × ${height}）`,
+    );
     assert.ok(
       a.y + a.height <= b.y,
       `牛奶上下余量条在 ${width} × ${height} 重叠`,
@@ -73,10 +104,79 @@ try {
     .waitFor();
   await layout.keyboard.press("Escape");
   await layout.close();
+
+  {
+    // Simulate desktop IPC while a milk card and its detail panel are open.
+    const gallery = await browser.newPage();
+    gallery.setDefaultTimeout(4500);
+    await gallery.addInitScript((inventory) => {
+      window.isTauri = true;
+      const milk = JSON.stringify({ 牛奶: { file: "milk.webp" } });
+      window.files = {
+        "index.json": ["1", milk],
+        "milk.webp": ["1", "/illustrations/milk.webp"],
+      };
+      window.__TAURI_INTERNALS__ = {
+        invoke: async (cmd, args) => {
+          if (cmd === "read") return JSON.stringify(inventory);
+          if (cmd === "gallery") {
+            const result = {};
+            for (const [file, stamp] of Object.entries(args.known)) {
+              const next = window.files[file] ?? ["", null];
+              if (stamp !== next[0]) result[file] = next;
+            }
+            return result;
+          }
+          return true;
+        },
+      };
+    }, inventory);
+    await gallery.goto(server.resolvedUrls.local[0]);
+    await gallery.locator("article .art img").waitFor();
+    await gallery.locator("article .face").click();
+    const verifyImage = async (file) =>
+      gallery.waitForFunction((file) => {
+        const images = [...document.querySelectorAll(".art img")];
+        return (
+          images.length === 2 &&
+          images.every((i) => i.src.endsWith(file) && i.naturalWidth > 0)
+        );
+      }, file);
+    await verifyImage("milk.webp");
+    await gallery.evaluate(
+      () => (window.files["milk.webp"] = ["2", "/illustrations/apple.webp"]),
+    );
+    await verifyImage("apple.webp");
+    await gallery.evaluate(() => delete window.files["milk.webp"]);
+    await gallery.waitForFunction(
+      () => document.querySelectorAll(".art svg").length === 2,
+    );
+    await gallery.evaluate(() => {
+      window.files["index.json"] = [
+        "2",
+        JSON.stringify({ 鲜奶: { file: "fresh.webp", aliases: ["牛奶"] } }),
+      ];
+      window.files["fresh.webp"] = ["1", "/illustrations/milk.webp"];
+    });
+    await verifyImage("milk.webp");
+    await gallery.evaluate(
+      () =>
+        (window.files["index.json"] = [
+          "3",
+          JSON.stringify({ 奶: { file: "fresh.webp" } }),
+        ]),
+    );
+    await gallery.waitForFunction(
+      () => document.querySelectorAll(".art svg").length === 2,
+    );
+    await gallery.close();
+  }
   await page.screenshot({ path: ".tools/preview.png" });
   await page.getByLabel("设置").click();
   assert.equal(await page.getByText("滚动调节").count(), 0);
   await page.keyboard.press("Escape");
+  const allTab = page.locator("nav button").first();
+  assert.equal(await allTab.textContent(), "全部食材");
   const soy = cards.filter({ hasText: "生抽" });
   assert.equal(await soy.count(), 0);
   await click("调味料");
@@ -88,7 +188,7 @@ try {
   await page.screenshot({ path: ".tools/seasonings.png" });
   await click("冷冻");
   assert.equal(await cards.count(), 0);
-  await click("全部");
+  await click("全部调味料");
   assert.equal(await soy.count(), 1);
   assert.equal(await soy.locator(".reserve.soon").count(), 1);
   assert.equal(await soy.locator(".bars .full").count(), 1);
@@ -100,6 +200,7 @@ try {
     .waitFor();
   await page.keyboard.press("Escape");
   await click("调味料");
+  assert.equal(await allTab.textContent(), "全部食材");
   await page.mouse.move(456, 333);
   const grid = page.locator(".grid");
   const offset = () => grid.evaluate((el) => el.scrollLeft);
@@ -362,18 +463,15 @@ try {
   for (const n of [1, 3, 5, 10, 11, 15, 20]) {
     await looseInput.fill(String(n));
     await looseInput.press("Enter");
-    assert.equal(await squares.count(), n);
-    assert.deepEqual(
-      await loose
-        .locator(".dot-row")
-        .evaluateAll((rs) => rs.map((r) => r.children.length)),
-      n > 10 ? [Math.ceil(n / 2), Math.floor(n / 2)] : [n],
+    assert.equal(await squares.count(), n > 10 ? 9 : n);
+    assert.equal(await loose.locator(".trail i").count(), n > 10 ? 2 : 0);
+    const positions = await squares.evaluateAll((els) =>
+      els.map((e) => e.getBoundingClientRect().x),
     );
+    assert.ok(positions.slice(1).every((v, i) => v - positions[i] === 16));
   }
-  assert.ok(await loose.getByLabel("增加").isDisabled());
-  await looseInput.fill("21");
-  await looseInput.press("Enter");
-  assert.equal(await looseInput.inputValue(), "20");
+  await loose.getByLabel("增加").click();
+  assert.equal(await looseInput.inputValue(), "21");
   const assertLocked = async (mode) => {
     await detail.getByText(mode, { exact: true }).first().waitFor();
     for (const name of ["散装数目", "独立包装", "余量"])
@@ -416,26 +514,22 @@ try {
   await btn("删除本批次");
   await btn("确认删除");
   await add("金枪鱼罐头", "独立包装");
-  await p.getByLabel("独立包装剩余").fill("15");
+  await p.getByLabel("独立包装剩余").fill("24");
   await p.getByPlaceholder("选填").first().fill("48");
   await btn("开封一份");
   await btn("开封一份");
-  await p.getByText("未开封 13").waitFor();
+  await p.getByText("未开封 22").waitFor();
   await p.getByText("已开封 2").waitFor();
   await p.screenshot({ path: ".tools/pack-panel.png" });
   await btn("添加");
   const pack = p.locator("article").filter({ hasText: "金枪鱼罐头" });
   const check = async (n, k) => {
-    assert.equal(await pack.locator(".dot").count(), n);
+    assert.equal(await pack.locator(".dot").count(), n > 10 ? 9 : n);
     assert.equal(await pack.locator(".ring").count(), k);
+    assert.equal(await pack.locator(".trail i").count(), n > 10 ? 2 : 0);
+    assert.equal(await pack.getByLabel("剩余数量").inputValue(), String(n));
   };
-  await check(15, 2);
-  assert.deepEqual(
-    await pack
-      .locator(".dot-row")
-      .evaluateAll((rows) => rows.map((r) => r.children.length)),
-    [8, 7],
-  );
+  await check(24, 2);
   await p.mouse.move(500, 50);
   await p.waitForTimeout(350);
   await p.screenshot({ path: ".tools/pack.png" });
@@ -444,16 +538,23 @@ try {
     assert.equal(await pack.locator("input").inputValue(), String(n));
     await pack.getByLabel("减少").click();
   };
-  await minus(15);
-  await check(14, 1);
-  assert.equal(await squares.count(), 20);
+  await minus(24);
+  await check(23, 1);
+  assert.equal(await squares.count(), 9);
   await btn("撤销");
-  await check(15, 2);
+  await check(24, 2);
   await btn("未开封");
-  await check(13, 0);
-  await minus(13);
+  await check(22, 0);
+  await minus(22);
   await btn("未开封");
-  await check(14, 2);
+  await check(23, 2);
+  await pack.locator(".gauge").hover();
+  const editCount = pack.getByLabel("剩余数量");
+  await editCount.fill("12");
+  await editCount.press("Enter");
+  await check(12, 0);
+  await btn("撤销");
+  await check(23, 2);
   const q = await browser.newPage({ viewport: { width: 1152, height: 740 } });
   q.setDefaultTimeout(4000);
   await q.addInitScript(() => {
@@ -587,13 +688,92 @@ try {
     ),
   );
   await old.goto(server.resolvedUrls.local[0]);
-  await old.locator(".legacy-count").waitFor();
+  await old.locator(".trail").waitFor();
   await old.locator(".loose").hover();
-  assert.ok(await old.getByLabel("增加").isDisabled());
-  await old.getByLabel("减少").click();
-  assert.equal(await old.locator(".dot").count(), 20);
+  await old.getByLabel("增加").click();
+  assert.equal(await old.getByLabel("剩余数量").inputValue(), "22");
   await old.getByText("撤销").click();
-  assert.equal(await old.locator(".legacy-count").textContent(), "21");
+  assert.equal(await old.getByLabel("剩余数量").inputValue(), "21");
+  const gallery = await browser.newPage({
+    viewport: { width: 1152, height: 740 },
+  });
+  gallery.setDefaultTimeout(4000);
+  await gallery.addInitScript(() => {
+    const base = {
+      type: "无明确日期",
+      location: "冷藏",
+      recorded_at: "2025-01-01T00:00",
+      pack: "无包装",
+      mode: "数量",
+    };
+    const rows = [
+      ["苹果", 8],
+      ["牛奶", 8, 2],
+      ["番茄", 10],
+      ["吐司", 10, 2],
+      ["鸡蛋", 30],
+      ["黄油", 24, 3],
+      ["土豆", 11],
+      ["牛肉", 12, 2],
+      ["洋葱", 2],
+      ["柠檬", 12],
+    ];
+    const items = rows.map(([name, remaining, k], i) => ({
+      ...base,
+      id: String(i),
+      name,
+      remaining,
+      ...(k
+        ? {
+            mode: "独立包装",
+            pack: "独立包装",
+            openings: Array(k).fill("2026-01-01T10:00"),
+          }
+        : {}),
+    }));
+    items.push({
+      ...base,
+      id: "hidden",
+      name: "土豆",
+      remaining: 2,
+      type: "普通",
+      expires: "2025-01-10",
+    });
+    localStorage.setItem(
+      "inventory.json",
+      JSON.stringify({ schema_version: 1, items }),
+    );
+  });
+  await gallery.goto(server.resolvedUrls.local[0]);
+  const steak = gallery.locator("article").filter({ hasText: "牛肉" });
+  const potato = gallery.locator("article").filter({ hasText: "土豆" });
+  await gallery.locator(".notice").click();
+  await potato.locator(".trail.expired").waitFor();
+  assert.equal(await potato.locator(".dot.expired").count(), 0);
+  assert.equal(await steak.locator(".ring").count(), 2);
+  assert.equal(await steak.locator(".trail").count(), 1);
+  await gallery.waitForTimeout(350);
+  await gallery.screenshot({ path: ".tools/single-line.png" });
+  await gallery.locator("nav").getByText("未开封").click();
+  assert.equal(await steak.locator(".trail").count(), 0);
+  assert.equal(await steak.locator(".dot").count(), 10);
+  await gallery.locator("nav").getByText("未开封").click();
+  for (const [width, height] of [
+    [760, 560],
+    [1152, 740],
+    [1920, 1080],
+  ]) {
+    await gallery.setViewportSize({ width, height });
+    assert.ok(
+      await gallery.locator(".dot-row").evaluateAll((rows) =>
+        rows.every((row) => {
+          const a = row.closest("article").getBoundingClientRect(),
+            r = row.getBoundingClientRect();
+          return r.left >= a.left && r.right <= a.right && r.height <= 12;
+        }),
+      ),
+    );
+  }
   console.log("UI checks passed");
 } finally {
   await browser.close();

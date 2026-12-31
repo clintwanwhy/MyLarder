@@ -12,7 +12,7 @@ export const places = ["常温", "冷藏", "冷冻"] as const;
 export const packages = ["无包装", "未开封", "已开封"] as const;
 export const types = ["普通", "无明确日期"] as const;
 export const units = ["小时", "天", "月", "年"] as const;
-export const names =
+const demoNames =
   "鸡蛋 牛奶 吐司 生抽 番茄 牛肉 西兰花 食盐 大蒜 黄油 胡萝卜 苹果 土豆 香蕉 柠檬 洋葱".split(
     " ",
   );
@@ -38,10 +38,9 @@ const currentBatch = z
     mode: z.enum(["余量", "数量", "独立包装"]),
     openings: z
       .array(date.refine((t) => t.length > 10, "开封时间需包含时分"))
-      .max(20)
       .optional(),
-    total: positive,
-    remaining: z.number().int().min(0),
+    total: z.number().int().positive().safe().optional(),
+    remaining: z.number().int().min(0).safe(),
     type: z.enum(types),
     recorded_at: date,
     check_interval: positive.optional(),
@@ -77,26 +76,7 @@ export type Item = z.infer<typeof currentBatch>;
 // Keep the established JSON value for compatibility with existing inventories.
 export const modeLabel = (mode: Item["mode"]) =>
   mode === "数量" ? "散装数目" : mode;
-export const looseLimit = 20;
-export function looseTotals(items: Item[]) {
-  const counts = new Map<string, number>();
-  for (const b of items)
-    if (b.mode === "数量") {
-      const k = cardKey(b);
-      counts.set(k, (counts.get(k) ?? 0) + b.remaining);
-    }
-  return counts;
-}
-export function modeError(
-  previous: Item[],
-  next: Item[],
-  undoLimits?: Map<string, number>,
-) {
-  const before = looseTotals(previous);
-  for (const [k, n] of looseTotals(next)) {
-    if (n > Math.max(looseLimit, before.get(k) ?? 0, undoLimits?.get(k) ?? 0))
-      return "同一食品的散装数目合计最多 20 个";
-  }
+export function modeError(previous: Item[], next: Item[]) {
   const byId = new Map(previous.map((b) => [b.id, b]));
   const live = new Map<string, Set<Item["mode"]>>();
   const group = (b: Item) =>
@@ -152,15 +132,14 @@ export const schema = z
           if (
             b.pack !== "独立包装" ||
             b.opened_at ||
-            b.total !== 20 ||
             !b.openings ||
             b.openings.length > b.remaining
           )
-            fail("独立包装最多 20 份，已开封数不能超过剩余数");
+            fail("请检查独立包装的开封记录，已开封数不能超过剩余数");
           if (b.open_unit && b.open_unit !== "天" && b.open_unit !== "小时")
             fail("开封后期限仅支持天或小时");
         } else if (b.pack === "独立包装" || b.openings) fail("请检查包装模式");
-        if (b.remaining > b.total || (b.mode === "余量" && b.total !== 3))
+        if (b.mode === "余量" && (b.total !== 3 || b.remaining > 3))
           fail("剩余不能超过总数，余量模式总数固定为 3");
         if (b.pack === "已开封" && !b.opened_at) fail("请选择开封时间");
         if (b.pack !== "已开封" && b.opened_at) fail("请清除开封时间");
@@ -194,13 +173,13 @@ export const schema = z
   .superRefine(({ items }, ctx) => {
     const totals = new Map<string, number>();
     for (const b of items)
-      if (b.mode === "独立包装") {
+      if (b.mode !== "余量") {
         const k = cardKey(b),
           n = (totals.get(k) ?? 0) + b.remaining;
-        if (n > 20)
+        if (!Number.isSafeInteger(n))
           ctx.addIssue({
             code: "custom",
-            message: b.name + " 合计不能超过 20 份",
+            message: b.name + " 合计数量超出整数范围",
           });
         totals.set(k, n);
       }
@@ -362,20 +341,13 @@ export const remainingCount = (g: Item[]) =>
   g.reduce((n, b) => n + b.remaining, 0);
 export function count(g: Item[], value: number) {
   const current = remainingCount(g);
-  if (
-    !Number.isInteger(value) ||
-    value < 0 ||
-    value > Math.max(current, looseLimit)
-  )
-    return [];
+  if (!Number.isSafeInteger(value) || value < 0) return [];
   let delta = value - current;
   return g.map((b) => {
     const change = Math.max(-b.remaining, delta);
     delta -= change;
     const remaining = b.remaining + change;
-    return change
-      ? { ...b, remaining, total: Math.max(looseLimit, remaining) }
-      : b;
+    return change ? { ...b, remaining, total: undefined } : b;
   });
 }
 export function unopened(b: Item) {
@@ -385,62 +357,86 @@ export function openOne(b: Item, at = stamp()) {
   if (b.mode !== "独立包装" || unopened(b) <= 0) return b;
   return { ...b, openings: [...b.openings!, at] };
 }
-// A unit is a display projection. The JSON keeps one row per batch.
+// A sealed batch has one common deadline. Opened portions each have their own.
 export function portions(g: Item[], sealedOnly = false) {
-  const units = g.flatMap((b) => {
-    const sealed = Array.from({ length: unopened(b) }, () => ({
-      ...b,
-      opened_at: undefined,
-      index: -1,
-    }));
-    const open = sealedOnly
-      ? []
-      : (b.openings ?? []).map((opened_at, index) => ({
-          ...b,
-          opened_at,
-          index,
-        }));
-    return [...sealed, ...open];
+  const rows = g.flatMap((b) => {
+    const sealed = unopened(b);
+    return [
+      ...(sealed > 0
+        ? [{ ...b, remaining: sealed, index: -1, opened_at: undefined }]
+        : []),
+      ...(sealedOnly
+        ? []
+        : (b.openings ?? []).map((opened_at, index) => ({
+            ...b,
+            remaining: 1,
+            opened_at,
+            index,
+          }))),
+    ];
   });
-  return units.sort(
+  return rows.sort(
     (a, b) =>
-      Number(!!a.opened_at) - Number(!!b.opened_at) ||
+      Number(a.index >= 0) - Number(b.index >= 0) ||
       deadline(a).end - deadline(b).end,
   );
 }
-export function splitRows<T>(list: T[]) {
-  if (list.length <= 10) return [list];
-  const half = Math.ceil(list.length / 2);
-  return [list.slice(0, half), list.slice(half)];
+
+// The two small leading marks describe all omitted items, never two extra units.
+export function stockLine(rows: Item[]) {
+  const n = remainingCount(rows);
+  let skip = n > 10 ? n - 9 : 0;
+  const hidden: Item[] = [],
+    shown: Item[] = [];
+  for (const row of rows) {
+    const omitted = Math.min(skip, row.remaining);
+    if (omitted) hidden.push(row);
+    skip -= omitted;
+    for (let i = omitted; i < row.remaining; i++) shown.push(row);
+  }
+  return { n, hidden, shown };
 }
 export function adjustPacks(g: Item[], delta: number, sealedOnly = false) {
-  if (!Number.isInteger(delta) || delta === 0 || remainingCount(g) + delta > 20)
+  if (
+    !Number.isSafeInteger(delta) ||
+    !delta ||
+    !Number.isSafeInteger(remainingCount(g) + delta)
+  )
     return [];
-  const visible = portions(g, sealedOnly);
   if (delta > 0) {
     const source = g.find((b) => unopened(b) > 0) ?? g[0];
-    return [{ ...source, remaining: source.remaining + delta }];
-  }
-  if (-delta > visible.length) return [];
-  const used = visible
-    .sort(
-      (a, b) =>
-        Number(!!b.opened_at) - Number(!!a.opened_at) ||
-        deadline(a).end - deadline(b).end,
-    )
-    .slice(0, -delta);
-  return g.flatMap((b) => {
-    const from = used.filter((u) => u.id === b.id);
-    if (!from.length) return [];
     return [
-      {
-        ...b,
-        remaining: b.remaining - from.length,
-        openings: b.openings!.filter(
-          (_, i) => !from.some((u) => u.index === i),
-        ),
-      },
+      { ...source, remaining: source.remaining + delta, total: undefined },
     ];
+  }
+  const rows = portions(g, sealedOnly);
+  const used = new Map<string, { count: number; opened: Set<number> }>();
+  let left = -delta;
+  // Consume opened portions first, then sealed batches, earliest deadline first.
+  for (const row of rows.sort(
+    (a, b) => Number(b.index >= 0) - Number(a.index >= 0),
+  )) {
+    if (!left) break;
+    const from = used.get(row.id) ?? { count: 0, opened: new Set<number>() };
+    const take = Math.min(left, row.remaining);
+    left -= take;
+    from.count += take;
+    if (row.index >= 0) from.opened.add(row.index);
+    used.set(row.id, from);
+  }
+  if (left) return [];
+  return g.flatMap((b) => {
+    const from = used.get(b.id);
+    return from
+      ? [
+          {
+            ...b,
+            total: undefined,
+            remaining: b.remaining - from.count,
+            openings: b.openings!.filter((_, i) => !from.opened.has(i)),
+          },
+        ]
+      : [];
   });
 }
 export function worst(g: Item[], now = Date.now()) {
@@ -468,7 +464,7 @@ export function fresh(name = ""): Item {
 }
 export function demo(): Stock {
   const now = Date.now();
-  const items = [...names, "牛肉", "吐司", "牛奶", "生抽"].map((name, i) => {
+  const items = [...demoNames, "牛肉", "吐司", "牛奶", "生抽"].map((name, i) => {
     const b = fresh(name);
     b.category = categoryOf(b);
     if ([0, 1, 5, 6, 9, 10, 14].includes(i)) b.location = "冷藏";
@@ -480,11 +476,10 @@ export function demo(): Stock {
     if ([9, 16, 17, 18, 19].includes(i)) b.pack = "未开封";
     if ([0, 11, 12, 14].includes(i)) {
       b.mode = "数量";
-      b.total = looseLimit;
+      b.total = undefined;
       b.remaining = 3;
     } else b.remaining = [3, 2, 1, 1, 3, 2, 1, 3, 2][i] || 3;
     if (i === 12) {
-      b.total = 2;
       b.remaining = 1;
     }
     if (i === 1) {

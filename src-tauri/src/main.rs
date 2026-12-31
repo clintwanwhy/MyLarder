@@ -126,6 +126,7 @@ fn main() {
             startup,
             choose_directory,
             data_directory,
+            storage::gallery::gallery,
             move_database
         ])
         .setup(|app| {
