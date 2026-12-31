@@ -4,6 +4,10 @@
 
 ## 提交插画
 
+**不会用 Git 也能投稿。** [新建一个 Issue](https://github.com/clintwanwhy/MyLarder/issues/new?title=插画投稿%20%7C%20)，在标题中写上食品名称，把插画拖进正文。请注明希望使用的署名、作品来源、制作方法及修改情况，并确认有权且同意以 CC BY 4.0 发布。通过 Issue 投稿无需修改图库索引或运行程序。
+
+如果你熟悉 Git，欢迎直接提交 Pull Request。
+
 1. 在 [图库索引](public/illustrations/index.json) 搜索名称和别名，避免重复。优先补充示例中使用占位图的橙子、金枪鱼罐头。
 2. 参考[美术规范](docs/illustration-guide.md)，制作透明正方形 WebP。请用小写英文和连字符命名，避免地面投影。放入 `public/illustrations/`，并为索引增加名称、文件名和必要的别名。
 3. 本地测试卡片与详情页，附上仅有演示数据的截图。已有数据目录保留用户自定义索引，测试新增条目可用浏览器预览。
