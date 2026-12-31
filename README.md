@@ -9,7 +9,7 @@ A minimalist, local-first pantry manager built for humans and AI agents.
 > [!IMPORTANT]
 > 🎨 **正在征集食品插画，欢迎来画你家冰箱里的食物！**
 >
-> **特别欢迎用 AI 画！** MyLarder 的首批插画就是用 AI 画的。无论是 AI 生成、AI 辅助还是纯手绘，只要和现有图库的水彩风格协调、画面好看，缩小后也能一眼认出食物，我们都欢迎。
+> **特别欢迎用 AI 画！** MyLarder 的首批插画就是用 AI 画的。我们整理了[可直接复制的提示词和参考图](docs/illustration-guide.md#ai-插画提示词)，换个食品名就能开始画。无论是 AI 生成、AI 辅助还是纯手绘，只要和现有图库的水彩风格协调、画面好看，缩小后也能一眼认出食物，我们都欢迎。
 >
 > MyLarder 目前收录了 39 张插画，示例库存里的**橙子**和**金枪鱼罐头**还在等人来画。你也可以挑一种自己常吃、[图库](public/illustrations)里还没有的食物。一张也欢迎！
 >
